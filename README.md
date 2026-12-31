@@ -1,135 +1,159 @@
-# Multimedia Unificado (Raspberry Pi 3B) — versión 2.1
+# Raspberry Pi Inteligente — Controlador Multimedia Unificado (C)
 
-Controlador ligero en C (un único proceso, ~4 MB RAM) que gestiona en la
-Raspberry Pi:
-
-- **Pantalla OLED SSD1306** por I2C (`/dev/i2c-1`, 128×64, dirección `0x3C`) con FreeType2.
-- **Botones GPIO** por `/dev/gpiochip0` (`<linux/gpio.h>`): 3 botones (negro, blanco, rojo).
-- **Cliente MPD** por socket TCP directo (sin subprocesos `mpc`).
-- **Visualizador de espectro nativo en C** (FFT radix-2 1024 puntos sobre `/tmp/mpd.fifo`, sin proceso externo).
-- **Sonidos TTS** (mpg123) en cola secuencial no bloqueante.
+**Versión:** `0.1` (nueva implementación, modularizada)  
+**Plataforma:** Raspberry Pi 3B (Raspberry Pi OS, arm64)  
+**Idioma:** C11, compilado con `gcc`  
+**Licencia:** MIT
 
 ---
 
-## Cambios de esta revisión (v2.1)
+## Descripción
 
-### Migración de CAVA a visualizador nativo en C
-Se eliminó la dependencia del proceso externo `cava`. El espectro ahora se calcula dentro del mismo binario `multimedia`:
+Controlador ligero y eficiente en C (un único proceso, ~4 MB RAM) para la
+Raspberry Pi 3B que gestiona en un mismo binario:
 
-| Aspecto | Antes (CAVA) | Después (C nativo) |
-|---------|-------------|-------------------|
-| Proceso | `cava` externo (hijo de `multimedia`) | Integrado en `multimedia.c` |
-| Fuente | `/tmp/mpd.fifo` (proceso aparte) | `/tmp/mpd.fifo` (lectura directa) |
-| CPU con música | ~23% de un núcleo | ~2-3% de un núcleo |
-| Sincronización | Tendía a desfase ~24 s | Sincronizado (drena FIFO continuamente) |
+* **Pantalla OLED SSD1306** por I2C (`/dev/i2c-1`, 128×64, dirección `0x3C`) con
+  FreeType2, caché de glifos, dirty flag y apagado automático por inactividad.
+* **Botones GPIO** por `/dev/gpiochip0` (`<linux/gpio.h>`): 3 botones
+  (negro, blanco, rojo) con detección de pulsación corta/larga y debounce.
+* **Cliente MPD** por socket TCP directo (sin subprocesos `mpc`).
+* **Visualizador de espectro nativo en C** (FFT radix-2 de 1024 puntos sobre
+  `/tmp/mpd.fifo`, sin proceso externo como CAVA).
+* **Sonidos TTS** (mpg123) en cola secuencial no bloqueante.
+* **Menú en pantalla:** Radio HCJB, Favoritos, Aleatorio todo, Volumen, Detener.
 
-### Interfaz de botones (3 botones)
+Este proyecto nace de la modularización de
+[`multimedia-rpi`](https://github.com/jairogaleano/multimedia-rpi) (v2.1, un
+solo fichero `multimedia.c` de 2701 líneas) en módulos independientes y
+mantenibles, como primer paso hacia una implementación unificada con el asistente
+de inteligencia basada en Gemini (`raspberrypi-inteligente` en Python).
 
-| Botón | GPIO | Pulsación corta | Pulsación larga |
-|-------|------|-----------------|-----------------|
+> **Estado v0.1:** modularización completa del código C de bajo nivel. El
+> proyecto original `multimedia-rpi` se mantiene intacto y sin cambios.
+
+---
+
+## Arquitectura modular
+
+El código se divide en 10 módulos bajo `src/`:
+
+| Módulo | Ficheros | Responsabilidad |
+|--------|----------|-----------------|
+| `utils` | `src/utils.c`, `src/utils.h` | Tiempo, log, lectura YAML simple, directorio base del ejecutable |
+| `config` | `src/config.c`, `src/config.h` | Valores por defecto y carga de `config.yaml` |
+| `oled` | `src/oled.c`, `src/oled.h` | Pantalla OLED SSD1306 + FreeType2, caché de glifos, páginas de info, menú, volumen, espectro |
+| `mpd` | `src/mpd.c`, `src/mpd.h` | Cliente MPD TCP directo (estado, volumen, playlists, radio) |
+| `spectrum` | `src/spectrum.c`, `src/spectrum.h` | Analizador de espectro nativo (FFT radix-2, 1024 puntos) |
+| `audio` | `src/audio.c`, `src/audio.h` | Reproductor TTS (mpg123) con cola no bloqueante y hilo de trabajo |
+| `gpio` | `src/gpio.c`, `src/gpio.h` | Botones GPIO vía `<linux/gpio.h>` con debounce y pulsación corta/larga |
+| `sys` | `src/sys.c`, `src/sys.h` | Métricas de sistema (CPU, RAM, disco, temperatura, red, IP) |
+| `app` | `src/app.c`, `src/app.h` | Lógica principal: estados, menú, eventos GPIO, renderizado, idle-off |
+| `main` | `src/main.c` | Punto de entrada, inicialización y bucle principal |
+
+**Flujo del bucle principal:**
+
+```
+main()
+  ├── app_init()          → carga config.yaml + valores por defecto
+  ├── oled_init()         → OLED I2C + FreeType2
+  ├── spectrum_init()     → abre /tmp/mpd.fifo
+  ├── mpd_init()          → configura cliente MPD
+  ├── audio_init()        → lanza hilo de sonidos TTS
+  ├── gpio_init()         → configura 3 botones GPIO
+  └── bucle mientras running:
+        ├── gpio_poll()   → detecta pulsaciones (corta/larga)
+        ├── app_tick()    → estado MPD, idle-off OLED, páginas/info/espectro
+        └── sleep()       → espera según gpio_poll_interval
+```
+
+---
+
+## Características principales
+
+### Pantalla OLED SSD1306 (128×64)
+
+* 6 páginas de información rotativas: reloj, red, sistema, uptime, discos, MPD.
+* Visualizador de espectro nativo con barras segmentadas estilo LED y pico con
+  caída suave.
+* Apagado automático tras `oled_idle_seconds` sin música ni pulsaciones;
+  reencendido instantáneo con actividad.
+* Fuente bitmap 5×7 integrada como fallback si falta FreeType2.
+
+### Botones GPIO (3 botones)
+
+| Botón | GPIO | Corta | Larga |
+|-------|------|-------|-------|
 | Negro | 17 | Play/Pausa | Entrar al menú |
-| Blanco | 27 | Anterior (track) | Entrar modo volumen directo (−5 / −10) |
-| Rojo | **5** (pin 29) | Siguiente (track) | Cambiar vista OLED |
+| Blanco | 27 | Anterior (track) | Entrar modo volumen directo |
+| Rojo | 5 (pin 29) | Siguiente (track) | Cambiar vista OLED |
 
-En **menú**: negro = confirmar/salir opción · blanco = opción anterior · rojo = opción siguiente.
+En menú: negro = confirmar/salir · blanco = opción anterior · rojo = opción siguiente.
 
-### Menú (5 opciones)
+### MPD
 
-1. Radio HCJB  
-2. Favoritos  
-3. Aleatorio todo  
-4. Volumen  
-5. Detener  
+* Conexión directa por socket TCP a `localhost:6600`.
+* Caché de estado con TTL configurable para evitar consultas excesivas.
+* Comandos: play/pause/stop/next/prev/volume, carga de URL (radio HCJB),
+  `findadd` por artista (favoritos), biblioteca aleatoria.
 
-### Mejoras adicionales
+### Sonidos (TTS)
 
-| Mejora | Qué soluciona |
-|--------|---------------|
-| **Idle-off de la OLED** (`oled_idle_seconds = 600 s`) | Apaga la pantalla tras 10 min sin música ni botones; reenciende al instante con actividad |
-| **`atomic_bool`** | Elimina data race entre hilos de sonido y principal |
-| **Caché de glifos FreeType** (192 slots por fuente) | Menos CPU en la OLED al rasterizar texto |
-| **Acotado de geometría OLED** | `oled_width` / `oled_height` validados desde `config.yaml` |
-| **Hardening de compilación** | PIE, stack protector, FORTIFY, RELRO/BIND_NOW |
-| **Targets `install` / `install-service`** | Instalación limpia del binario, configuración y unit de systemd |
+* Clips MP3 generados con gTTS (español US, ×1.5).
+* Cola secuencial no bloqueante en hilo aparte; no interrumpe el bucle principal.
+* Pausa/reanuda MPD automáticamente al hablar.
 
 ---
 
-## Archivos del paquete
+## Instalación y compilación
 
-| Archivo | Qué es |
-|---------|--------|
-| `multimedia.c` | Fuente C11 |
-| `config.yaml` | Configuración (OLED, GPIO, MPD, menú, sonidos, espectro) |
-| `Makefile` | Compilación con `gcc`; targets `all`, `install`, `install-service`, `clean` |
-| `multimedia.service.in` | Plantilla de la unit de systemd (se genera `multimedia.service` al instalar con `make install-service`). |
-| `multimedia.service` | Unit de ejemplo generada con `PREFIX=/home/plex/Documentos/multimedia`, `USER=plex`. |
-| `gen_sounds.py` | Generador de sonidos MP3 (gTTS, español US ×1.5) — ejecutar tras clonar para crear `sounds/` |
-| `sounds/` | Clips MP3 generados con `gen_sounds.py` (36 archivos). **No está en el repo**: véase el paso de instalación. |
-| `README.md` | Este archivo |
+### Requisitos en la Raspberry Pi
 
-> Nota: `cava` ya no es necesario. El visualizador de espectro es nativo en C.
-
----
-
-## Compilación e instalación en la Raspberry Pi
-
-### Requisitos
 ```bash
+sudo apt update
 sudo apt install -y build-essential libfreetype-dev pkg-config mpg123
 ```
 
 ### Compilar
+
 ```bash
+cd /home/plex/Documentos/raspberrypi-inteligente   # o donde lo clones
 make
 ```
 
+Esto genera el binario `multimedia` en la raíz del proyecto.
+
 ### Instalar (requiere root)
+
 ```bash
-sudo make install        # binario + config.yaml en $(PREFIX) (default: /home/plex/Documentos/multimedia/)
-sudo make install-service # unit de systemd en $(UNITDIR) (default: /etc/systemd/system/)
+sudo make install        # binario + config.yaml en $(PREFIX)
+sudo make install-service # unit de systemd en $(UNITDIR)
 sudo systemctl daemon-reload
 sudo systemctl restart multimedia.service
 sudo journalctl -u multimedia.service -f
 ```
 
-El `Makefile` acepta variables para reubicar la instalación en cualquier usuario/carpeta:
+Variables del `Makefile`:
 
 | Variable | Default | Qué controla |
 |----------|---------|--------------|
 | `PREFIX` | `/home/plex/Documentos/multimedia` | Carpeta de instalación (binario + config + sounds/) |
 | `UNITDIR` | `/etc/systemd/system` | Destino de la unit de systemd |
-| `SERVICE_USER` | `$(shell id -un)`, o `SUDO_USER` si se ejecuta con `sudo` | `User=`/`Group=` de la unit |
+| `SERVICE_USER` | usuario que ejecuta make | `User=`/`Group=` de la unit |
 
-> **Nota con `sudo`:** en algunos sistemas `sudo` no exporta `SUDO_USER` al entorno de `make`, por lo que `SERVICE_USER` puede resolver a `root`. Siempre pásalo explícitamente al instalar con `sudo`:
-> ```bash
-> sudo make install-service SERVICE_USER=plex
-> ```
-
-Ejemplo para instalar como el usuario `pi` en su carpeta personal:
+Ejemplo con `sudo` (importante pasar `SERVICE_USER`):
 
 ```bash
-make PREFIX=/home/pi/multimedia SERVICE_USER=pi
-sudo make install PREFIX=/home/pi/multimedia SERVICE_USER=pi
-sudo make install-service PREFIX=/home/pi/multimedia SERVICE_USER=pi
-sudo systemctl daemon-reload
-sudo systemctl restart multimedia.service
+sudo make install PREFIX=/home/plex/Documentos/multimedia
+sudo make install-service PREFIX=/home/plex/Documentos/multimedia SERVICE_USER=plex
 ```
 
 ### Generar los sonidos (MP3)
-Los clips de audio TTS no se incluyen en el repositorio. Ejecuta `gen_sounds.py` tras la instalación:
+
+Los clips de audio TTS no se incluyen en el repositorio. Ejecuta tras la
+instalación:
 
 ```bash
 python3 gen_sounds.py   # crea sounds/ con 36 MP3 (gTTS, español US ×1.5)
-```
-El binario busca los sonidos en `sounds/` relativo al directorio de trabajo (configurable con `audio.sounds_dir` en `config.yaml`). Como systemd fija `WorkingDirectory` a la carpeta de instalación, `"sounds"` resuelve siempre a `<PREFIX>/sounds`.
-
-### Desinstalar
-```bash
-make clean
-sudo systemctl stop multimedia.service
-sudo systemctl disable multimedia.service
-sudo rm -f /etc/systemd/system/multimedia.service /home/plex/Documentos/multimedia/multimedia
-sudo systemctl daemon-reload
 ```
 
 ---
@@ -142,16 +166,16 @@ oled:
   width: 128
   height: 64
   i2c_bus: 1
-  # Apagar la OLED tras N segundos sin música sonando ni pulsaciones (0 = nunca).
-  idle_seconds: 600
+  idle_seconds: 600   # 0 = nunca apagar
 
 gpio:
-  btn_black: 17   # Play/Pausa · Menú
-  btn_white: 27   # Anterior · Volumen directo
-  btn_red: 5      # Siguiente · Cambiar vista OLED (GPIO 5 = pin 29)
+  btn_black: 17   # Play/Pausa · Larga: Menú
+  btn_white: 27   # Anterior · Larga: Volumen directo
+  btn_red: 5      # Siguiente · Larga: Vista OLED (pin 29)
   debounce: 0.12
   long_press: 1.0
   min_press: 0.04
+  both_window: 0.20
   poll_interval: 0.05
 
 mpd:
@@ -188,11 +212,9 @@ menu:
     - "Detener"
 ```
 
-> **Nota:** si el botón rojo no está físicamente en GPIO 5 (pin 29), cambia `btn_red` en `config.yaml` antes de compilar.
-
 ---
 
-## Estado de servicio
+## Estado del servicio
 
 ```bash
 sudo systemctl status multimedia.service      # estado, PID, reinicios
@@ -200,10 +222,30 @@ sudo journalctl -u multimedia.service -f      # logs en vivo
 systemctl --failed                             # verificar 0 units fallidas
 ```
 
-Consumo típico: **~4,3 MB RSS**, ~1,1–1,3 % de un núcleo en reposo, ~2–3 % con música (espectro FFT).
+Consumo típico: **~4,3 MB RSS**, ~1,1–1,3 % de un núcleo en reposo,
+~2–3 % con música (espectro FFT).
 
 ---
 
 ## Rollback
 
-Si algo falla, el código anterior con CAVA está en el commit `025ac0f` de este repositorio.
+Si algo falla, el código anterior monolítico (`multimedia.c` de 2701 líneas)
+permanece intacto en el proyecto original
+[`multimedia-rpi`](https://github.com/jairogaleano/multimedia-rpi). Este
+proyecto (`raspberrypi-inteligente`) es una **nueva implementación modular**
+desde la versión `0.1`.
+
+---
+
+## Roadmap (v0.1 → v1.0)
+
+* [x] v0.1 — Modularización del código C (este release)
+* [ ] v0.2 — Integración con asistente de inteligencia (Gemini) + function calling
+* [ ] v0.3 — API REST para control remoto
+* [ ] v1.0 — Lanzamiento estable unificado (C + asistente)
+
+---
+
+## Licencia
+
+MIT. Véase el fichero `LICENSE`.
