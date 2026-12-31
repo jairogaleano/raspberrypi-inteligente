@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "app.h"
+#include "bridge.h"
 #include "config.h"
 #include "oled.h"
 #include "utils.h"
@@ -323,5 +324,17 @@ void app_init(MultimediaApp *app, const char *cfg_path) {
     } else {
         utils_log_msg("WARN: no se encontró config.yaml (%s); usando valores por defecto",
                       cfg_path);
+    }
+
+    app->bridge = bridge_create(app);
+    if (!app->bridge) {
+        utils_log_msg("ERROR: no se pudo crear el bridge");
+    }
+}
+
+void app_shutdown(MultimediaApp *app) {
+    if (app->bridge) {
+        bridge_destroy(app->bridge);
+        app->bridge = NULL;
     }
 }

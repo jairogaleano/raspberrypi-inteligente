@@ -11,6 +11,8 @@
 #include "spectrum.h"
 #include "sys.h"
 
+struct BridgeController; /* forward declaration */
+
 typedef enum {
     APP_NORMAL = 0,
     APP_MENU,
@@ -25,6 +27,7 @@ typedef struct {
     SoundPlayer sound;
     GPIOController gpio;
     SysMetrics metrics;
+    struct BridgeController *bridge;
 
     AppState state;
     int menu_opt;
@@ -39,8 +42,11 @@ typedef struct {
     double last_activity;
 } MultimediaApp;
 
-/* Inicializa la aplicación. */
+/* Inicializa la aplicación (incluye el bridge). */
 void app_init(MultimediaApp *app, const char *cfg_path);
+
+/* Detiene la aplicación (incluye el bridge). */
+void app_shutdown(MultimediaApp *app);
 
 /* Bucle principal de un tick. */
 void app_tick(MultimediaApp *app, double now);

@@ -1,0 +1,23 @@
+[Unit]
+Description=Raspberry Pi Inteligente - Cuerpo multimedia (C) + Bridge JSON
+After=network-online.target sound.target mpd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=plex
+Group=plex
+WorkingDirectory=/home/plex/Documentos/raspberrypi-inteligente
+ExecStart=/home/plex/Documentos/raspberrypi-inteligente/multimedia
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+# El bridge crea un socket UNIX en /tmp/raspberrypi-inteligente.sock
+# que el asistente Python usa para enviar comandos JSON.
+RuntimeDirectory=raspberrypi-inteligente
+RuntimeDirectoryMode=0755
+
+[Install]
+WantedBy=multi-user.target

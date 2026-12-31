@@ -1,106 +1,83 @@
-# Raspberry Pi Inteligente — Controlador Multimedia Unificado (C)
+# Raspberry Pi Inteligente — Controlador Multimedia Unificado (C + Python IA)
 
-**Versión:** `0.1` (nueva implementación, modularizada)  
+**Versión:** `0.2` (arquitectura híbrida: cuerpo C + cerebro Python con Gemini)  
 **Plataforma:** Raspberry Pi 3B (Raspberry Pi OS, arm64)  
-**Idioma:** C11, compilado con `gcc`  
+**Idiomas:** C11 (cuerpo), Python 3 (asistente IA)  
 **Licencia:** MIT
 
 ---
 
 ## Descripción
 
-Controlador ligero y eficiente en C (un único proceso, ~4 MB RAM) para la
-Raspberry Pi 3B que gestiona en un mismo binario:
+Controlador unificado para la Raspberry Pi 3B que combina:
 
-* **Pantalla OLED SSD1306** por I2C (`/dev/i2c-1`, 128×64, dirección `0x3C`) con
-  FreeType2, caché de glifos, dirty flag y apagado automático por inactividad.
-* **Botones GPIO** por `/dev/gpiochip0` (`<linux/gpio.h>`): 3 botones
-  (negro, blanco, rojo) con detección de pulsación corta/larga y debounce.
-* **Cliente MPD** por socket TCP directo (sin subprocesos `mpc`).
-* **Visualizador de espectro nativo en C** (FFT radix-2 de 1024 puntos sobre
-  `/tmp/mpd.fifo`, sin proceso externo como CAVA).
-* **Sonidos TTS** (mpg123) en cola secuencial no bloqueante.
-* **Menú en pantalla:** Radio HCJB, Favoritos, Aleatorio todo, Volumen, Detener.
+* **Cuerpo en C** (`src/`): un único proceso ligero (~4 MB RAM) que gestiona la
+  pantalla OLED SSD1306, los botones GPIO, el cliente MPD y el visualizador de
+  espectro nativo. Expone un **socket UNIX JSON** para control externo.
+* **Cerebro en Python** (`asistente/`): asistente basado en **Gemini**
+  (`gemini-3.5-flash-lite`) con *function calling*. Puede razonar sobre peticiones
+  del usuario y ejecutarlas en el cuerpo C a través del socket UNIX.
 
-Este proyecto nace de la modularización de
-[`multimedia-rpi`](https://github.com/jairogaleano/multimedia-rpi) (v2.1, un
-solo fichero `multimedia.c` de 2701 líneas) en módulos independientes y
-mantenibles, como primer paso hacia una implementación unificada con el asistente
-de inteligencia basada en Gemini (`raspberrypi-inteligente` en Python).
-
-> **Estado v0.1:** modularización completa del código C de bajo nivel. El
-> proyecto original `multimedia-rpi` se mantiene intacto y sin cambios.
+**Arquitectura:** el cuerpo C se ejecuta como demonio (`systemd`) y expone un
+socket en `/tmp/raspberrypi-inteligente.sock`. El asistente Python se conecta a
+ese socket para enviar comandos (MPD, GPIO, OLED, temperatura, etc.) sin tener
+que parar ni reiniciar el servicio multimedia.
 
 ---
 
 ## Arquitectura modular
 
-El código se divide en 10 módulos bajo `src/`:
+### Cuerpo C (`src/`) — bajo nivel, tiempo real
 
 | Módulo | Ficheros | Responsabilidad |
 |--------|----------|-----------------|
-| `utils` | `src/utils.c`, `src/utils.h` | Tiempo, log, lectura YAML simple, directorio base del ejecutable |
+| `utils` | `src/utils.c`, `src/utils.h` | Tiempo, log, lectura YAML simple, directorio base |
 | `config` | `src/config.c`, `src/config.h` | Valores por defecto y carga de `config.yaml` |
-| `oled` | `src/oled.c`, `src/oled.h` | Pantalla OLED SSD1306 + FreeType2, caché de glifos, páginas de info, menú, volumen, espectro |
+| `oled` | `src/oled.c`, `src/oled.h` | Pantalla OLED SSD1306 + FreeType2, páginas de info, menú |
 | `mpd` | `src/mpd.c`, `src/mpd.h` | Cliente MPD TCP directo (estado, volumen, playlists, radio) |
 | `spectrum` | `src/spectrum.c`, `src/spectrum.h` | Analizador de espectro nativo (FFT radix-2, 1024 puntos) |
-| `audio` | `src/audio.c`, `src/audio.h` | Reproductor TTS (mpg123) con cola no bloqueante y hilo de trabajo |
-| `gpio` | `src/gpio.c`, `src/gpio.h` | Botones GPIO vía `<linux/gpio.h>` con debounce y pulsación corta/larga |
-| `sys` | `src/sys.c`, `src/sys.h` | Métricas de sistema (CPU, RAM, disco, temperatura, red, IP) |
-| `app` | `src/app.c`, `src/app.h` | Lógica principal: estados, menú, eventos GPIO, renderizado, idle-off |
+| `audio` | `src/audio.c`, `src/audio.h` | Reproductor TTS (mpg123) con cola no bloqueante |
+| `gpio` | `src/gpio.c`, `src/gpio.h` | Botones GPIO vía `<linux/gpio.h>` |
+| `sys` | `src/sys.c`, `src/sys.h` | Métricas de sistema (CPU, RAM, disco, temperatura, red) |
+| `bridge` | `src/bridge.c`, `src/bridge.h` | **Servidor socket UNIX JSON** — expone comandos al Python |
+| `app` | `src/app.c`, `src/app.h` | Lógica principal: estados, menú, eventos GPIO, renderizado |
 | `main` | `src/main.c` | Punto de entrada, inicialización y bucle principal |
 
-**Flujo del bucle principal:**
+### Cerebro Python (`asistente/`) — capa de IA
 
-```
-main()
-  ├── app_init()          → carga config.yaml + valores por defecto
-  ├── oled_init()         → OLED I2C + FreeType2
-  ├── spectrum_init()     → abre /tmp/mpd.fifo
-  ├── mpd_init()          → configura cliente MPD
-  ├── audio_init()        → lanza hilo de sonidos TTS
-  ├── gpio_init()         → configura 3 botones GPIO
-  └── bucle mientras running:
-        ├── gpio_poll()   → detecta pulsaciones (corta/larga)
-        ├── app_tick()    → estado MPD, idle-off OLED, páginas/info/espectro
-        └── sleep()       → espera según gpio_poll_interval
-```
+| Fichero | Responsabilidad |
+|---------|-----------------|
+| `agente.py` | Chat con Gemini + *function calling*. Decide qué herramienta ejecutar. |
+| `tools_bridge.py` | Herramientas que envían comandos JSON al socket UNIX del cuerpo C. |
+| `.env.example` | Plantilla para `GEMINI_API_KEY` (no subir la clave real). |
+| `venv/` | Entorno virtual Python (no subir). |
 
 ---
 
-## Características principales
+## Protocolo del socket UNIX (bridge)
 
-### Pantalla OLED SSD1306 (128×64)
+El cuerpo C escucha en `/tmp/raspberrypi-inteligente.sock`. El protocolo es
+líneas de texto JSON, una por comando:
 
-* 6 páginas de información rotativas: reloj, red, sistema, uptime, discos, MPD.
-* Visualizador de espectro nativo con barras segmentadas estilo LED y pico con
-  caída suave.
-* Apagado automático tras `oled_idle_seconds` sin música ni pulsaciones;
-  reencendido instantáneo con actividad.
-* Fuente bitmap 5×7 integrada como fallback si falta FreeType2.
+**Request:**
+```json
+{"cmd": "mpc_status"}
+{"cmd": "mpc_command", "action": "play"}
+{"cmd": "mpc_command", "action": "volume", "valor": "70"}
+{"cmd": "mpc_clear_add_url", "arg1": "https://streamingecuador.net:8287/hcjb"}
+{"cmd": "mpc_findadd_artist", "arg1": "Abel Zavala"}
+{"cmd": "temp_cpu"}
+{"cmd": "gpio_read", "arg1": 17}
+{"cmd": "oled_show", "arg1": "Hola", "arg2": "3.0"}
+{"cmd": "quit"}
+```
 
-### Botones GPIO (3 botones)
-
-| Botón | GPIO | Corta | Larga |
-|-------|------|-------|-------|
-| Negro | 17 | Play/Pausa | Entrar al menú |
-| Blanco | 27 | Anterior (track) | Entrar modo volumen directo |
-| Rojo | 5 (pin 29) | Siguiente (track) | Cambiar vista OLED |
-
-En menú: negro = confirmar/salir · blanco = opción anterior · rojo = opción siguiente.
-
-### MPD
-
-* Conexión directa por socket TCP a `localhost:6600`.
-* Caché de estado con TTL configurable para evitar consultas excesivas.
-* Comandos: play/pause/stop/next/prev/volume, carga de URL (radio HCJB),
-  `findadd` por artista (favoritos), biblioteca aleatoria.
-
-### Sonidos (TTS)
-
-* Clips MP3 generados con gTTS (español US, ×1.5).
-* Cola secuencial no bloqueante en hilo aparte; no interrumpe el bucle principal.
-* Pausa/reanuda MPD automáticamente al hablar.
+**Response:**
+```json
+{"ok": true, "resultado": "play"}
+{"ok": true, "resultado": "estado=play|titulo=...|volumen=70|icono=play"}
+{"ok": false, "error": "comando desconocido: xxx"}
+```
 
 ---
 
@@ -110,13 +87,14 @@ En menú: negro = confirmar/salir · blanco = opción anterior · rojo = opción
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential libfreetype-dev pkg-config mpg123
+sudo apt install -y build-essential libfreetype-dev pkg-config mpg123 \
+                    python3 python3-venv python3-pip
 ```
 
-### Compilar
+### Compilar el cuerpo C
 
 ```bash
-cd /home/plex/Documentos/raspberrypi-inteligente   # o donde lo clones
+cd /home/plex/Documentos/raspberrypi-inteligente
 make
 ```
 
@@ -126,26 +104,19 @@ Esto genera el binario `multimedia` en la raíz del proyecto.
 
 ```bash
 sudo make install        # binario + config.yaml en $(PREFIX)
-sudo make install-service # unit de systemd en $(UNITDIR)
+sudo make install-service # unit de systemd en /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl restart multimedia.service
-sudo journalctl -u multimedia.service -f
+sudo systemctl enable raspberrypi-inteligente.service
+sudo systemctl start raspberrypi-inteligente.service
 ```
 
 Variables del `Makefile`:
 
 | Variable | Default | Qué controla |
 |----------|---------|--------------|
-| `PREFIX` | `/home/plex/Documentos/multimedia` | Carpeta de instalación (binario + config + sounds/) |
+| `PREFIX` | `/home/plex/Documentos/raspberrypi-inteligente` | Carpeta de instalación |
 | `UNITDIR` | `/etc/systemd/system` | Destino de la unit de systemd |
 | `SERVICE_USER` | usuario que ejecuta make | `User=`/`Group=` de la unit |
-
-Ejemplo con `sudo` (importante pasar `SERVICE_USER`):
-
-```bash
-sudo make install PREFIX=/home/plex/Documentos/multimedia
-sudo make install-service PREFIX=/home/plex/Documentos/multimedia SERVICE_USER=plex
-```
 
 ### Generar los sonidos (MP3)
 
@@ -153,7 +124,19 @@ Los clips de audio TTS no se incluyen en el repositorio. Ejecuta tras la
 instalación:
 
 ```bash
-python3 gen_sounds.py   # crea sounds/ con 36 MP3 (gTTS, español US ×1.5)
+python3 asistente/gen_sounds.py   # crea sonidos/ con 36 MP3
+```
+
+*(Nota: `gen_sounds.py` está en la raíz del proyecto, no en asistente/.)*
+
+### Configurar el asistente Python (IA)
+
+```bash
+cd asistente
+cp .env.example .env
+# Editar .env y poner tu GEMINI_API_KEY real
+source venv/bin/activate
+python3 agente.py
 ```
 
 ---
@@ -166,16 +149,15 @@ oled:
   width: 128
   height: 64
   i2c_bus: 1
-  idle_seconds: 600   # 0 = nunca apagar
+  idle_seconds: 600
 
 gpio:
   btn_black: 17   # Play/Pausa · Larga: Menú
   btn_white: 27   # Anterior · Larga: Volumen directo
-  btn_red: 5      # Siguiente · Larga: Vista OLED (pin 29)
+  btn_red: 5      # Siguiente · Larga: Vista OLED
   debounce: 0.12
   long_press: 1.0
   min_press: 0.04
-  both_window: 0.20
   poll_interval: 0.05
 
 mpd:
@@ -217,32 +199,23 @@ menu:
 ## Estado del servicio
 
 ```bash
-sudo systemctl status multimedia.service      # estado, PID, reinicios
-sudo journalctl -u multimedia.service -f      # logs en vivo
-systemctl --failed                             # verificar 0 units fallidas
+sudo systemctl status raspberrypi-inteligente.service
+sudo journalctl -u raspberrypi-inteligente.service -f
+systemctl --failed
 ```
 
-Consumo típico: **~4,3 MB RSS**, ~1,1–1,3 % de un núcleo en reposo,
+Consumo típico del cuerpo C: **~4,3 MB RSS**, ~1,1–1,3 % de un núcleo en reposo,
 ~2–3 % con música (espectro FFT).
 
 ---
 
-## Rollback
+## Roadmap
 
-Si algo falla, el código anterior monolítico (`multimedia.c` de 2701 líneas)
-permanece intacto en el proyecto original
-[`multimedia-rpi`](https://github.com/jairogaleano/multimedia-rpi). Este
-proyecto (`raspberrypi-inteligente`) es una **nueva implementación modular**
-desde la versión `0.1`.
-
----
-
-## Roadmap (v0.1 → v1.0)
-
-* [x] v0.1 — Modularización del código C (este release)
-* [ ] v0.2 — Integración con asistente de inteligencia (Gemini) + function calling
-* [ ] v0.3 — API REST para control remoto
-* [ ] v1.0 — Lanzamiento estable unificado (C + asistente)
+* [x] v0.1 — Modularización del código C (cuerpo multimedia)
+* [x] v0.2 — Arquitectura híbrida: cuerpo C + cerebro Python (Gemini) vía socket UNIX
+* [ ] v0.3 — Disparador GPIO para activar el asistente por voz/botón
+* [ ] v0.4 — Integración con Home Assistant / Telegram
+* [ ] v1.0 — Lanzamiento estable unificado
 
 ---
 

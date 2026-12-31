@@ -73,6 +73,7 @@ int main(int argc, char **argv) {
     }
 
     utils_log_msg("Deteniendo multimedia...");
+    app_shutdown(&app);
     audio_shutdown(&app.sound);
     memset(app.spectrum.latest_bars, 0, sizeof(app.spectrum.latest_bars));
     oled_shutdown(&app.oled);
