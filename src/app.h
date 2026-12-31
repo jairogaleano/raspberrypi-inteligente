@@ -1,0 +1,54 @@
+#ifndef APP_H
+#define APP_H
+
+#include <stdbool.h>
+
+#include "audio.h"
+#include "config.h"
+#include "gpio.h"
+#include "mpd.h"
+#include "oled.h"
+#include "spectrum.h"
+#include "sys.h"
+
+typedef enum {
+    APP_NORMAL = 0,
+    APP_MENU,
+    APP_VOLUMEN
+} AppState;
+
+typedef struct {
+    AppConfig cfg;
+    OLEDDisplay oled;
+    SpectrumAnalyzer spectrum;
+    MPDController mpd;
+    SoundPlayer sound;
+    GPIOController gpio;
+    SysMetrics metrics;
+
+    AppState state;
+    int menu_opt;
+    int page_idx;
+    double phase_start;
+    bool phase_bars;
+    double last_page_change;
+    double last_mpd_check;
+    double last_render;
+    bool music_playing;
+    double pause_since;
+    double last_activity;
+} MultimediaApp;
+
+/* Inicializa la aplicación. */
+void app_init(MultimediaApp *app, const char *cfg_path);
+
+/* Bucle principal de un tick. */
+void app_tick(MultimediaApp *app, double now);
+
+/* Renderiza la pantalla actual. */
+void app_render(MultimediaApp *app, double now);
+
+/* Manejador de eventos GPIO. */
+void app_on_gpio(GPIOEvent evt, void *ctx);
+
+#endif /* APP_H */
