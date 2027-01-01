@@ -182,7 +182,7 @@ audio:
 espectro:
   num_bars: 12
   ascii_max_range: 62
-  gain: 4.0
+  gain: 2.5
   debug: false
 
 menu:
