@@ -1,6 +1,7 @@
 #ifndef APP_H
 #define APP_H
 
+#include <pthread.h>
 #include <stdbool.h>
 
 #include "audio.h"
@@ -28,6 +29,7 @@ typedef struct {
     GPIOController gpio;
     SysMetrics metrics;
     struct BridgeController *bridge;
+    pthread_mutex_t oled_lock;
 
     AppState state;
     int menu_opt;

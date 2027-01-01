@@ -13,6 +13,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "app.h"
@@ -52,18 +53,49 @@ static const char *json_get_str(const char *json, const char *key,
     return out;
 }
 
+/* Escapa caracteres especiales JSON (", \, control chars) en out. */
+static void json_escape(const char *src, char *out, size_t out_sz) {
+    if (!out_sz) return;
+    size_t j = 0;
+    for (size_t i = 0; src && src[i] && j + 2 < out_sz; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '"' || c == '\\') {
+            if (j + 2 >= out_sz) break;
+            out[j++] = '\\';
+            out[j++] = (char)c;
+        } else if (c == '\n') {
+            if (j + 2 >= out_sz) break;
+            out[j++] = '\\';
+            out[j++] = 'n';
+        } else if (c == '\r') {
+            if (j + 2 >= out_sz) break;
+            out[j++] = '\\';
+            out[j++] = 'r';
+        } else if (c == '\t') {
+            if (j + 2 >= out_sz) break;
+            out[j++] = '\\';
+            out[j++] = 't';
+        } else if (c >= 0x20) {
+            out[j++] = (char)c;
+        }
+    }
+    out[j] = '\0';
+}
+
 /* Envía una respuesta JSON al cliente. */
 static void bridge_send(int fd, const char *resultado,
                         const char *error) {
-    char resp[BRIDGE_BUFFER_SIZE];
+    char esc[BRIDGE_BUFFER_SIZE];
+    char resp[BRIDGE_BUFFER_SIZE + 64];
     int n;
     if (error) {
+        json_escape(error, esc, sizeof(esc));
         n = snprintf(resp, sizeof(resp),
-                     "{\"ok\":false,\"error\":\"%s\"}\n", error);
+                     "{\"ok\":false,\"error\":\"%s\"}\n", esc);
     } else {
+        json_escape(resultado ? resultado : "", esc, sizeof(esc));
         n = snprintf(resp, sizeof(resp),
-                     "{\"ok\":true,\"resultado\":\"%s\"}\n",
-                     resultado ? resultado : "");
+                     "{\"ok\":true,\"resultado\":\"%s\"}\n", esc);
     }
     if (n > 0 && n < (int)sizeof(resp)) {
         ssize_t written = 0;
@@ -76,6 +108,52 @@ static void bridge_send(int fd, const char *resultado,
             written += w;
         }
     }
+}
+
+static bool is_valid_service_name(const char *s) {
+    if (!s || !*s) return false;
+    for (size_t i = 0; s[i]; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!isalnum(c) && c != '_' && c != '.' && c != '-' && c != '@') {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool run_exec_capture(char *const argv[], char *out, size_t out_sz) {
+    int pfd[2];
+    if (pipe(pfd) < 0) return false;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return false;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        dup2(pfd[1], STDERR_FILENO);
+        close(pfd[1]);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    close(pfd[1]);
+    size_t total = 0;
+    while (total + 1 < out_sz) {
+        ssize_t r = read(pfd[0], out + total, out_sz - 1 - total);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (r == 0) break;
+        total += (size_t)r;
+    }
+    out[total] = '\0';
+    close(pfd[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    return true;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -166,48 +244,81 @@ static void bridge_exec_cmd(struct BridgeController *b, const char *cmd,
             snprintf(resultado, res_sz, "falta pin");
         }
     } else if (strcmp(cmd, "oled_show") == 0) {
-        if (arg1) {
-            double dur = arg2 ? atof(arg2) : 3.0;
+        if (arg1 && arg1[0]) {
+            double dur = (arg2 && arg2[0]) ? atof(arg2) : 3.0;
+            pthread_mutex_lock(&app->oled_lock);
+            app->last_activity = utils_now_sec();
+            if (!app->oled.oled_powered) {
+                oled_power_on(&app->oled);
+                app->oled.oled_powered = true;
+            }
             oled_show_override(&app->oled, "info", arg1, dur, false);
+            pthread_mutex_unlock(&app->oled_lock);
             snprintf(resultado, res_sz, "mostrado");
         } else {
             snprintf(resultado, res_sz, "falta texto");
         }
     } else if (strcmp(cmd, "oled_clear") == 0) {
+        pthread_mutex_lock(&app->oled_lock);
         app->oled.override_until = 0.0;
+        app->last_render = 0.0;
+        pthread_mutex_unlock(&app->oled_lock);
         snprintf(resultado, res_sz, "override limpiado");
     } else if (strcmp(cmd, "systemctl") == 0) {
-        if (arg1 && arg2) {
-            char cmdline[256];
-            snprintf(cmdline, sizeof(cmdline), "systemctl %s %s 2>&1", arg2, arg1);
-            FILE *f = popen(cmdline, "r");
-            if (!f) {
-                snprintf(resultado, res_sz, "no se pudo ejecutar systemctl");
+        if (arg1 && arg1[0] && arg2 && arg2[0]) {
+            const bool valid_act =
+                (strcmp(arg2, "status") == 0 ||
+                 strcmp(arg2, "is-active") == 0 ||
+                 strcmp(arg2, "start") == 0 ||
+                 strcmp(arg2, "stop") == 0 ||
+                 strcmp(arg2, "restart") == 0);
+            if (!valid_act || !is_valid_service_name(arg1)) {
+                snprintf(resultado, res_sz,
+                         "servicio o acción no permitida");
             } else {
-                char out[512] = "";
-                char tmp[128];
-                while (fgets(tmp, sizeof(tmp), f)) {
-                    strncat(out, tmp, sizeof(out) - strlen(out) - 1);
+                char *argv[] = {"systemctl", (char *)arg2, (char *)arg1, NULL};
+                char out[1024] = "";
+                if (!run_exec_capture(argv, out, sizeof(out))) {
+                    snprintf(resultado, res_sz,
+                             "no se pudo ejecutar systemctl");
+                } else {
+                    snprintf(resultado, res_sz, "%s", out[0] ? out : "ok");
                 }
-                pclose(f);
-                snprintf(resultado, res_sz, "%s", out[0] ? out : "ok");
             }
         } else {
             snprintf(resultado, res_sz, "falta servicio o acción");
         }
     } else if (strcmp(cmd, "shell") == 0) {
-        if (arg1) {
-            FILE *f = popen(arg1, "r");
-            if (!f) {
-                snprintf(resultado, res_sz, "no se pudo ejecutar comando");
+        if (arg1 && arg1[0]) {
+            char *argv_uptime[] = {"uptime", NULL};
+            char *argv_df[] = {"df", "-h", NULL};
+            char *argv_free[] = {"free", "-h", NULL};
+            char *argv_uname[] = {"uname", "-a", NULL};
+            char *argv_vc[] = {"vcgencmd", "measure_temp", NULL};
+            char *argv_ip[] = {"ip", "-brief", "addr", NULL};
+            char *argv_mpc[] = {"mpc", "status", NULL};
+            char **chosen = NULL;
+            if (strcmp(arg1, "uptime") == 0) chosen = argv_uptime;
+            else if (strcmp(arg1, "df -h") == 0) chosen = argv_df;
+            else if (strcmp(arg1, "free -h") == 0) chosen = argv_free;
+            else if (strcmp(arg1, "uname -a") == 0) chosen = argv_uname;
+            else if (strcmp(arg1, "vcgencmd measure_temp") == 0) chosen = argv_vc;
+            else if (strcmp(arg1, "ip addr") == 0 ||
+                     strcmp(arg1, "ip -brief addr") == 0) chosen = argv_ip;
+            else if (strcmp(arg1, "mpc status") == 0) chosen = argv_mpc;
+
+            if (!chosen) {
+                snprintf(resultado, res_sz,
+                         "comando no permitido (permitidos: uptime, df -h, "
+                         "free -h, uname -a, vcgencmd measure_temp, ip addr, "
+                         "mpc status)");
             } else {
                 char out[1024] = "";
-                char tmp[256];
-                while (fgets(tmp, sizeof(tmp), f)) {
-                    strncat(out, tmp, sizeof(out) - strlen(out) - 1);
+                if (!run_exec_capture(chosen, out, sizeof(out))) {
+                    snprintf(resultado, res_sz, "no se pudo ejecutar comando");
+                } else {
+                    snprintf(resultado, res_sz, "%s", out[0] ? out : "ok");
                 }
-                pclose(f);
-                snprintf(resultado, res_sz, "%s", out[0] ? out : "ok");
             }
         } else {
             snprintf(resultado, res_sz, "falta comando");
@@ -222,35 +333,44 @@ static void bridge_exec_cmd(struct BridgeController *b, const char *cmd,
 /* Atiende una conexión de cliente. */
 static void bridge_handle_client(int fd, struct BridgeController *b) {
     char buf[BRIDGE_BUFFER_SIZE];
+    size_t used = 0;
     while (b->running) {
-        ssize_t n = read(fd, buf, sizeof(buf) - 1);
+        if (used >= sizeof(buf) - 1) {
+            /* Línea demasiado larga: descartar buffer */
+            used = 0;
+        }
+        ssize_t n = read(fd, buf + used, sizeof(buf) - 1 - used);
         if (n <= 0) break;
-        buf[n] = '\0';
+        used += (size_t)n;
+        buf[used] = '\0';
 
         /* Procesar línea por línea */
         char *line = buf;
         char *nl;
         while ((nl = strchr(line, '\n')) != NULL) {
             *nl = '\0';
-            if (strlen(line) == 0) { line = nl + 1; continue; }
+            if (strlen(line) > 0) {
+                char cmd[128] = "";
+                char arg1[256] = "";
+                char arg2[256] = "";
+                json_get_str(line, "cmd", cmd, sizeof(cmd));
+                json_get_str(line, "arg1", arg1, sizeof(arg1));
+                json_get_str(line, "arg2", arg2, sizeof(arg2));
 
-            /* Extraer cmd y argumentos */
-            char cmd[128] = "";
-            char arg1[256] = "";
-            char arg2[256] = "";
-            json_get_str(line, "cmd", cmd, sizeof(cmd));
-            json_get_str(line, "arg1", arg1, sizeof(arg1));
-            json_get_str(line, "arg2", arg2, sizeof(arg2));
+                char resultado[BRIDGE_BUFFER_SIZE] = "";
+                bridge_exec_cmd(b, cmd, arg1, arg2, resultado, sizeof(resultado));
 
-            char resultado[BRIDGE_BUFFER_SIZE] = "";
-            bridge_exec_cmd(b, cmd, arg1, arg2, resultado, sizeof(resultado));
-
-            bool quit = (strcmp(cmd, "quit") == 0);
-            bridge_send(fd, resultado, NULL);
-            if (quit) { close(fd); return; }
-
+                bool quit = (strcmp(cmd, "quit") == 0);
+                bridge_send(fd, resultado, NULL);
+                if (quit) { close(fd); return; }
+            }
             line = nl + 1;
         }
+        size_t rem = used - (size_t)(line - buf);
+        if (rem > 0 && line != buf) {
+            memmove(buf, line, rem);
+        }
+        used = rem;
     }
     close(fd);
 }
@@ -278,6 +398,7 @@ void *bridge_thread(void *arg) {
         b->listen_fd = -1;
         return NULL;
     }
+    chmod(BRIDGE_SOCKET_PATH, 0600);
 
     if (listen(b->listen_fd, 5) < 0) {
         utils_log_msg("bridge: listen falló");

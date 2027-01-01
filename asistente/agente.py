@@ -102,11 +102,11 @@ HERRAMIENTAS = [
     ),
     types.FunctionDeclaration(
         name="shell_cmd",
-        description="Ejecuta un comando de shell de solo lectura y devuelve su salida.",
+        description="Ejecuta un comando de diagnóstico de solo lectura permitido (uptime, df -h, free -h, uname -a, vcgencmd measure_temp, ip addr, mpc status) y devuelve su salida.",
         parameters=types.Schema(
             type=types.Type.OBJECT,
             properties={
-                "cmd": types.Schema(type=types.Type.STRING, description="Comando de shell a ejecutar"),
+                "cmd": types.Schema(type=types.Type.STRING, description="Comando permitido a ejecutar"),
             },
             required=["cmd"],
         ),
@@ -228,12 +228,11 @@ def main(modo: str = "interactivo"):
             max_turns = 5
             for _ in range(max_turns):
                 partes = respuesta.candidates[0].content.parts
-                tiene_funciones = False
+                fn_responses = []
                 texto_respuesta = ""
 
                 for parte in partes:
                     if hasattr(parte, "function_call") and parte.function_call:
-                        tiene_funciones = True
                         fc = parte.function_call
                         nombre = fc.name
                         args = {k: v for k, v in fc.args.items()} if fc.args else {}
@@ -245,20 +244,20 @@ def main(modo: str = "interactivo"):
                         else:
                             resultado = f"Herramienta desconocida: {nombre}"
 
-                        # Enviar resultado de vuelta a Gemini
-                        respuesta = chat.send_message([
+                        fn_responses.append(
                             types.Part(
                                 function_response=types.FunctionResponse(
                                     name=nombre,
                                     response={"resultado": resultado},
                                 )
                             )
-                        ])
-                        break
-                    if hasattr(parte, "text") and parte.text:
+                        )
+                    elif hasattr(parte, "text") and parte.text:
                         texto_respuesta += parte.text
 
-                if not tiene_funciones:
+                if fn_responses:
+                    respuesta = chat.send_message(fn_responses)
+                else:
                     if texto_respuesta:
                         print(f"Pi: {texto_respuesta}\n")
                         decir(texto_respuesta)

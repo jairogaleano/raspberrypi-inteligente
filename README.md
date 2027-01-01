@@ -244,6 +244,23 @@ Sin eso, `spectrum_update` no leerá nada y las barras se quedarán a cero.
 
 ---
 
+## Auditoría y mejoras (con Antigravity)
+
+Cambios de seguridad, concurrencia y estabilidad realizados mediante auditoría asistida con **Google Antigravity**:
+
+* **Hardening del bridge UNIX (`src/bridge.c`):**
+  * Permisos del socket `/tmp/raspberrypi-inteligente.sock` restringidos a `0600`.
+  * Sustitución de `popen()` por `fork()` + `execvp()` sin shell en `systemctl` (con validación de acción y nombre de servicio) y en `shell` (lista blanca de solo lectura: `uptime`, `df -h`, `free -h`, `uname -a`, `vcgencmd measure_temp`, `ip addr`, `mpc status`).
+  * Escape JSON en respuestas (`json_escape`) y lectura con buffer persistente para líneas fragmentadas.
+  * Reactivación automática de la OLED al recibir `oled_show` por el bridge y redibujado inmediato tras `oled_clear`.
+* **Sincronización multihilo (`src/app.c`, `src/app.h`, `src/mpd.c`, `src/mpd.h`):**
+  * Protección con `pthread_mutex_t` para `OLEDDisplay` (`oled_lock`) y la caché de `MPDController` (`lock`), evitando condiciones de carrera entre el hilo principal, el hilo de audio y el bridge.
+* **Asistente Python e instalador (`asistente/agente.py`, `scripts/instalar.sh`):**
+  * Soporte completo para múltiples llamadas a herramientas en un mismo turno de *function calling*.
+  * Inclusión de `gTTS` en las dependencias instaladas por `scripts/instalar.sh`.
+
+---
+
 ## Licencia
 
 MIT. Véase el fichero `LICENSE`.

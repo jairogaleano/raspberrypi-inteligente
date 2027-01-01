@@ -74,6 +74,7 @@ void mpd_init(MPDController *m, const AppConfig *cfg) {
     m->cache_ttl = cfg->ui_ttl_mpd;
     snprintf(m->cached_icon, sizeof(m->cached_icon), "stop");
     m->cached_volume = -1;
+    pthread_mutex_init(&m->lock, NULL);
 }
 
 bool mpd_send_cmds(MPDController *m, const char **cmds, int ncmds,
@@ -146,21 +147,27 @@ bool mpd_send_cmds(MPDController *m, const char **cmds, int ncmds,
 }
 
 void mpd_invalidate(MPDController *m) {
+    pthread_mutex_lock(&m->lock);
     m->cache_ts = 0.0;
+    pthread_mutex_unlock(&m->lock);
 }
 
 bool mpd_get_state(MPDController *m, bool force, char *title, size_t tsz,
                    char *artist, size_t asz, char *icon, size_t isz,
                    int *vol, bool *playing) {
     double now = utils_now_sec();
+    pthread_mutex_lock(&m->lock);
     if (!force && (now - m->cache_ts) < m->cache_ttl) {
         if (title) snprintf(title, tsz, "%s", m->cached_title);
         if (artist) snprintf(artist, asz, "%s", m->cached_artist);
         if (icon) snprintf(icon, isz, "%s", m->cached_icon);
         if (vol) *vol = m->cached_volume;
         if (playing) *playing = m->cached_playing;
-        return m->cached_playing;
+        bool ret = m->cached_playing;
+        pthread_mutex_unlock(&m->lock);
+        return ret;
     }
+    pthread_mutex_unlock(&m->lock);
 
     const char *cmds[2] = {"status", "currentsong"};
     MPDResponse resp;
@@ -200,12 +207,14 @@ bool mpd_get_state(MPDController *m, bool force, char *title, size_t tsz,
 
     int out_vol = (ok && resp.has_volume) ? resp.volume : -1;
 
+    pthread_mutex_lock(&m->lock);
     m->cache_ts = now;
     snprintf(m->cached_title, sizeof(m->cached_title), "%s", out_title);
     snprintf(m->cached_artist, sizeof(m->cached_artist), "%s", out_artist);
     snprintf(m->cached_icon, sizeof(m->cached_icon), "%s", out_icon);
     if (ok && resp.has_volume) m->cached_volume = out_vol;
     m->cached_playing = is_playing;
+    pthread_mutex_unlock(&m->lock);
 
     if (title) snprintf(title, tsz, "%s", out_title);
     if (artist) snprintf(artist, asz, "%s", out_artist);
@@ -216,7 +225,10 @@ bool mpd_get_state(MPDController *m, bool force, char *title, size_t tsz,
 }
 
 int mpd_get_cached_volume(MPDController *m) {
-    return m->cached_volume;
+    pthread_mutex_lock(&m->lock);
+    int v = m->cached_volume;
+    pthread_mutex_unlock(&m->lock);
+    return v;
 }
 
 bool mpd_is_playing(MPDController *m, bool force) {
@@ -263,7 +275,9 @@ int mpd_get_current_volume(MPDController *m) {
         resp.volume < 0) {
         return -1;
     }
+    pthread_mutex_lock(&m->lock);
     m->cached_volume = resp.volume;
+    pthread_mutex_unlock(&m->lock);
     return resp.volume;
 }
 
@@ -277,7 +291,9 @@ int mpd_volume_delta(MPDController *m, int delta) {
     snprintf(cmd, sizeof(cmd), "setvol %d", nv);
     const char *c[1] = {cmd};
     mpd_send_cmds(m, c, 1, NULL);
+    pthread_mutex_lock(&m->lock);
     m->cached_volume = nv;
+    pthread_mutex_unlock(&m->lock);
     return nv;
 }
 

@@ -1,6 +1,7 @@
 #ifndef MPD_H
 #define MPD_H
 
+#include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -34,6 +35,7 @@ typedef struct {
     int cached_volume;
     bool cached_playing;
     char last_icon[16];
+    pthread_mutex_t lock;
 } MPDController;
 
 /* Inicializa el controlador MPD. */

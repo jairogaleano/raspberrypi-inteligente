@@ -111,6 +111,7 @@ static void app_menu_step(MultimediaApp *app, int delta) {
 void app_on_gpio(GPIOEvent evt, void *ctx) {
     MultimediaApp *app = (MultimediaApp *)ctx;
     double now = utils_now_sec();
+    pthread_mutex_lock(&app->oled_lock);
     app->last_activity = now;
     utils_log_msg("GPIO evento: %d (estado=%d)", (int)evt, (int)app->state);
 
@@ -195,6 +196,7 @@ void app_on_gpio(GPIOEvent evt, void *ctx) {
         default:
             break;
     }
+    pthread_mutex_unlock(&app->oled_lock);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -202,7 +204,11 @@ void app_on_gpio(GPIOEvent evt, void *ctx) {
 /* ------------------------------------------------------------------------- */
 
 void app_render(MultimediaApp *app, double now) {
-    if (now < app->oled.override_until) return;
+    pthread_mutex_lock(&app->oled_lock);
+    if (now < app->oled.override_until) {
+        pthread_mutex_unlock(&app->oled_lock);
+        return;
+    }
 
     double interval;
     if (app->phase_bars && app->music_playing) {
@@ -213,7 +219,10 @@ void app_render(MultimediaApp *app, double now) {
         interval = app->cfg.ui_sleep_info;
     }
 
-    if ((now - app->last_render) < interval) return;
+    if ((now - app->last_render) < interval) {
+        pthread_mutex_unlock(&app->oled_lock);
+        return;
+    }
     app->last_render = now;
 
     if (app->phase_bars && app->music_playing) {
@@ -225,6 +234,7 @@ void app_render(MultimediaApp *app, double now) {
         oled_draw_info_page(&app->oled, app->page_idx, &app->metrics, &app->mpd,
                             &app->cfg);
     }
+    pthread_mutex_unlock(&app->oled_lock);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -266,6 +276,7 @@ void app_tick(MultimediaApp *app, double now) {
     /* Idle-off de la OLED: apaga el panel tras idle_seconds sin música
        ni pulsaciones de botón. Cualquier actividad lo reenciende al instante. */
     if (app->cfg.oled_idle_seconds > 0) {
+        pthread_mutex_lock(&app->oled_lock);
         bool active = app->music_playing ||
                       ((now - app->last_activity) <
                        (double)app->cfg.oled_idle_seconds);
@@ -280,6 +291,7 @@ void app_tick(MultimediaApp *app, double now) {
             utils_log_msg("OLED apagada por inactividad (%d s)",
                           app->cfg.oled_idle_seconds);
         }
+        pthread_mutex_unlock(&app->oled_lock);
     }
 
     if (app->phase_bars && app->music_playing) {
@@ -317,6 +329,7 @@ void app_init(MultimediaApp *app, const char *cfg_path) {
     utils_get_base_dir(base_dir, sizeof(base_dir));
 
     memset(app, 0, sizeof(*app));
+    pthread_mutex_init(&app->oled_lock, NULL);
     config_init_defaults(&app->cfg, base_dir);
     if (access(cfg_path, R_OK) == 0) {
         config_load_yaml(&app->cfg, cfg_path);
@@ -337,4 +350,5 @@ void app_shutdown(MultimediaApp *app) {
         bridge_destroy(app->bridge);
         app->bridge = NULL;
     }
+    pthread_mutex_destroy(&app->oled_lock);
 }

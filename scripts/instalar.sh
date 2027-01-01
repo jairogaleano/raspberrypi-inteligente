@@ -14,7 +14,7 @@ apt-get install -y build-essential libfreetype-dev pkg-config mpg123 python3 pyt
 echo "=== Instalando dependencias Python ==="
 sudo -u "$USER" python3 -m venv "$PROJECT_DIR/asistente/venv" 2>/dev/null || true
 sudo -u "$USER" "$PROJECT_DIR/asistente/venv/bin/pip" install --upgrade pip
-sudo -u "$USER" "$PROJECT_DIR/asistente/venv/bin/pip" install python-dotenv google-genai
+sudo -u "$USER" "$PROJECT_DIR/asistente/venv/bin/pip" install python-dotenv google-genai gTTS
 
 echo "=== Compilando cuerpo C ==="
 make -C "$PROJECT_DIR" clean
