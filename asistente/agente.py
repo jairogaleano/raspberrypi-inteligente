@@ -142,7 +142,7 @@ def decir(texto: str) -> None:
     # 2. Mostrar en OLED con duración suficiente para que se lea mientras habla
     try:
         from tools_bridge import oled_show
-        oled_show("info", texto[:60], 10.0)
+        oled_show("info", texto, 15.0)
     except Exception as e:
         print(f"[Error OLED: {e}]")
 
