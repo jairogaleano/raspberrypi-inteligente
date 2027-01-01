@@ -38,17 +38,19 @@ $(SRCDIR)/%.o: $(SRCDIR)/%.c Makefile
 # Instala binario + configuración (los sonidos se generan con gen_sounds.py).
 # Si PREFIX es el directorio del proyecto, origen y destino coinciden y se salta
 # la copia (el binario/config ya están ahí tras `make`).
+# Todos los archivos instalados quedan propiedad de SERVICE_USER para que
+# plex (o quien ejecute el servicio) pueda escribir en ellos (p. ej. sounds/).
 install: $(TARGET)
-	install -d $(DESTDIR)$(PREFIX)/sounds
+	install -d -o $(SERVICE_USER) -g $(SERVICE_USER) $(DESTDIR)$(PREFIX)/sounds
 	@src_real=$$(realpath $(TARGET)); \
 	 dst_real=$$(realpath $(DESTDIR)$(PREFIX)/$(TARGET) 2>/dev/null || echo ""); \
 	 if [ "$$src_real" != "$$dst_real" ]; then \
-	     install -m 755 $(TARGET) $(DESTDIR)$(PREFIX)/$(TARGET); \
+	     install -m 755 -o $(SERVICE_USER) -g $(SERVICE_USER) $(TARGET) $(DESTDIR)$(PREFIX)/$(TARGET); \
 	 fi
 	@src_real=$$(realpath config.yaml); \
 	 dst_real=$$(realpath $(DESTDIR)$(PREFIX)/config.yaml 2>/dev/null || echo ""); \
 	 if [ "$$src_real" != "$$dst_real" ]; then \
-	     install -m 644 config.yaml $(DESTDIR)$(PREFIX)/config.yaml; \
+	     install -m 644 -o $(SERVICE_USER) -g $(SERVICE_USER) config.yaml $(DESTDIR)$(PREFIX)/config.yaml; \
 	 fi
 
 # Instala la unit de systemd (requiere root). Genera raspberrypi-inteligente.service a partir de
@@ -57,7 +59,7 @@ install-service: multimedia.service.in
 	sed -e 's|@PREFIX@|$(PREFIX)|g' \
 	    -e 's|@USER@|$(SERVICE_USER)|g' \
 	    -e 's|@GROUP@|$(SERVICE_USER)|g' \
-	    $< | install -m 644 /dev/stdin $(DESTDIR)$(UNITDIR)/raspberrypi-inteligente.service
+	    $< | install -m 644 -o root -g root /dev/stdin $(DESTDIR)$(UNITDIR)/raspberrypi-inteligente.service
 	systemctl daemon-reload
 
 clean:
