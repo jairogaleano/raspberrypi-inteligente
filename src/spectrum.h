@@ -7,6 +7,7 @@
 #include "config.h"
 
 #define MAX_BARS 64
+#define FFT_SIZE 1024
 
 typedef struct {
     int num_bars;
@@ -19,6 +20,12 @@ typedef struct {
     bool available;
     char fifo_path[MAX_PATH_LEN];
     double last_fft_ts;
+    /* Buffer circular + drenaje continuo del FIFO (parche multimedia-rpi) */
+    uint8_t partial[4];
+    int partial_len;
+    double ring[FFT_SIZE];
+    int ring_pos;
+    int ring_filled;
 } SpectrumAnalyzer;
 
 /* Inicializa el analizador de espectro (abre el FIFO de MPD). */

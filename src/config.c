@@ -56,7 +56,7 @@ void config_init_defaults(AppConfig *cfg, const char *base_dir) {
     snprintf(cfg->espectro_fifo, sizeof(cfg->espectro_fifo), "/tmp/mpd.fifo");
     cfg->espectro_num_bars = 12;
     cfg->espectro_ascii_max = 62;
-    cfg->espectro_gain = 0.001;
+    cfg->espectro_gain = 4.0;
     cfg->espectro_debug = false;
 
     const char *def_opts[] = {"Radio HCJB", "Favoritos", "Aleatorio todo",

@@ -1062,7 +1062,7 @@ void oled_draw_bars(OLEDDisplay *d, const int *bars, int num_bars, int ascii_max
     int x_start = (d->width - total_w) / 2;
     if (x_start < 0) x_start = 0;
 
-    int max_h = d->height - 3;
+    int max_h = d->height - 4;
     for (int i = 0; i < num_bars; i++) {
         int x = x_start + i * (bar_w + gap);
         int h = (int)lround((double)bars[i] * (double)max_h / (double)ascii_max);

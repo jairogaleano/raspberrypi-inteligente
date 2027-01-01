@@ -1,4 +1,11 @@
-/* Visualizador de espectro nativo en C (FFT radix-2 sobre el FIFO de MPD). */
+/* Visualizador de espectro nativo en C (FFT radix-2 sobre el FIFO de MPD).
+ *
+ * Aplicado parche multimedia-rpi:
+ *   - Normalización PCM int16_t -> [-1.0, 1.0]
+ *   - Drenaje continuo del FIFO con buffer circular (FFT_SIZE muestras)
+ *   - Bandas logarítmicas dinámicas (60 Hz - 16000 Hz) + compensación de agudos
+ *   - Caída suavizada de las barras (target * 3 / 4)
+ */
 #define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 
@@ -14,8 +21,6 @@
 #include "config.h"
 #include "spectrum.h"
 #include "utils.h"
-
-#define FFT_SIZE 1024
 
 /* ------------------------------------------------------------------------- */
 /* FFT radix-2 in-place, decimation-in-time                                  */
@@ -87,6 +92,9 @@ void spectrum_init(SpectrumAnalyzer *s, const AppConfig *cfg) {
     s->fifo_open = false;
     s->available = true;
     s->last_fft_ts = 0.0;
+    s->partial_len = 0;
+    s->ring_pos = 0;
+    s->ring_filled = 0;
     snprintf(s->fifo_path, sizeof(s->fifo_path), "%s", cfg->espectro_fifo);
 
     if (access(cfg->espectro_fifo, F_OK) != 0) {
@@ -124,40 +132,57 @@ void spectrum_update(SpectrumAnalyzer *s) {
         s->fifo_open = true;
     }
 
-    /* Leer un bloque de PCM: FFT_SIZE muestras estéreo = 2 * FFT_SIZE int16 */
-    int16_t pcm[FFT_SIZE * 2];
-    ssize_t total = 0;
-    while (total < (ssize_t)(FFT_SIZE * 2 * sizeof(int16_t))) {
-        ssize_t r =
-            read(s->fifo_fd, (char *)pcm + total,
-                 (size_t)(FFT_SIZE * 2 * sizeof(int16_t)) - total);
+    /* Drenar todo el PCM disponible (con límite de seguridad) hacia el
+     * buffer circular. Respeta límites de 4 bytes (frame estéreo S16_LE). */
+    uint8_t buf[8192];
+    size_t drained = 0;
+    const size_t max_drain = 65536;
+    bool got_data = false;
+
+    while (drained < max_drain) {
+        ssize_t r = read(s->fifo_fd, buf, sizeof(buf));
         if (r < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) break;
             /* Error: cerrar y reintentar */
             close(s->fifo_fd);
             s->fifo_fd = -1;
             s->fifo_open = false;
+            s->partial_len = 0;
+            s->ring_pos = 0;
+            s->ring_filled = 0;
             memset(s->latest_bars, 0, sizeof(s->latest_bars));
             return;
         }
         if (r == 0) break; /* EOF temporal (sin escritor) */
-        total += r;
+
+        got_data = true;
+        drained += (size_t)r;
+
+        /* Decodificar frames estéreo S16_LE respetando límites de 4 bytes */
+        for (ssize_t i = 0; i < r; i++) {
+            s->partial[s->partial_len++] = buf[i];
+            if (s->partial_len == 4) {
+                int16_t ch_l = 0, ch_r = 0;
+                memcpy(&ch_l, s->partial, sizeof(ch_l));
+                memcpy(&ch_r, s->partial + 2, sizeof(ch_r));
+                s->partial_len = 0;
+
+                /* Mezcla mono normalizada a [-1.0, 1.0] */
+                s->ring[s->ring_pos] = ((double)ch_l + (double)ch_r) * 0.5 / 32768.0;
+                s->ring_pos = (s->ring_pos + 1) % FFT_SIZE;
+                if (s->ring_filled < FFT_SIZE) s->ring_filled++;
+            }
+        }
     }
 
-    int samples_read = total / (2 * sizeof(int16_t));
-    if (samples_read < FFT_SIZE) {
-        /* No hay suficientes datos: ceros */
-        if (s->debug)
-            utils_log_msg("espectro debug: samples_read=%d < FFT_SIZE=%d, barras a cero",
-                          samples_read, FFT_SIZE);
-        memset(s->latest_bars, 0, sizeof(s->latest_bars));
+    if (!got_data || s->ring_filled < FFT_SIZE) {
         return;
     }
 
-    /* Extraer canal izquierdo y aplicar ventana */
+    /* Copiar en orden cronológico y aplicar ventana de Hann */
     double samples[FFT_SIZE];
     for (int i = 0; i < FFT_SIZE; i++) {
-        samples[i] = (double)pcm[i * 2];
+        samples[i] = s->ring[(s->ring_pos + i) % FFT_SIZE];
     }
     apply_hann_window(samples, FFT_SIZE);
 
@@ -169,22 +194,27 @@ void spectrum_update(SpectrumAnalyzer *s) {
     }
     fft_radix2(real, imag, FFT_SIZE);
 
-    /* Calcular magnitudes y mapear a barras logarítmicas (40-16000 Hz) */
+    /* Calcular magnitudes (normalizadas para ventana de Hann) */
     double mag[FFT_SIZE / 2];
     for (int i = 0; i < FFT_SIZE / 2; i++) {
         mag[i] = sqrt(real[i] * real[i] + imag[i] * imag[i]) / (double)FFT_SIZE;
     }
 
-    /* Rangos de frecuencias para 12 barras (escala logarítmica aproximada) */
-    static const double band_lo[] = {40, 60, 90, 130, 190, 280, 410, 600, 880,
-                                     1300, 1900, 2800};
-    static const double band_hi[] = {60, 90, 130, 190, 280, 410, 600, 880, 1300,
-                                     1900, 2800, 4200};
+    /* Bandas logarítmicas dinámicas (60 Hz - 16000 Hz) */
     double bin_width = 44100.0 / (double)FFT_SIZE;
+    int nb = s->num_bars;
+    if (nb < 1) nb = 1;
+    if (nb > MAX_BARS) nb = MAX_BARS;
 
-    for (int b = 0; b < s->num_bars && b < MAX_BARS; b++) {
-        int start_bin = (int)(band_lo[b] / bin_width);
-        int end_bin = (int)(band_hi[b] / bin_width);
+    const double f_min = 60.0;
+    const double f_max = 16000.0;
+    const double log_ratio = log(f_max / f_min);
+
+    for (int b = 0; b < nb; b++) {
+        double lo = f_min * exp(log_ratio * ((double)b / (double)nb));
+        double hi = f_min * exp(log_ratio * ((double)(b + 1) / (double)nb));
+        int start_bin = (int)floor(lo / bin_width);
+        int end_bin = (int)ceil(hi / bin_width);
         if (start_bin < 1) start_bin = 1;
         if (end_bin > FFT_SIZE / 2) end_bin = FFT_SIZE / 2;
         if (end_bin <= start_bin) end_bin = start_bin + 1;
@@ -194,24 +224,32 @@ void spectrum_update(SpectrumAnalyzer *s) {
             if (mag[i] > peak) peak = mag[i];
         }
 
-        /* Convertir a escala ASCII 0..ascii_max con respuesta logarítmica */
-        double val = peak * s->gain; /* factor de ganancia configurable */
-        if (val < 0.001) val = 0.001;
+        /* Compensación suave de agudos + escala logarítmica en dB */
+        double tilt = 1.0 + 0.15 * (double)b;
+        double val = peak * s->gain * tilt;
+        if (val < 1e-6) val = 1e-6;
         double db = 20.0 * log10(val);
-        if (db <= -60.0) db = -60.0;
+        if (db < -60.0) db = -60.0;
         if (db > 0.0) db = 0.0;
-        int bar = (int)(((db + 60.0) / 60.0) * (double)s->ascii_max);
-        if (bar < 0) bar = 0;
-        if (bar > s->ascii_max) bar = s->ascii_max;
-        s->latest_bars[b] = bar;
+
+        int target = (int)lround(((db + 60.0) / 60.0) * (double)s->ascii_max);
+        if (target < 0) target = 0;
+        if (target > s->ascii_max) target = s->ascii_max;
+        if (target >= s->latest_bars[b]) {
+            s->latest_bars[b] = target;
+        } else {
+            /* Caída suavizada: 75 % anterior + 25 % nuevo */
+            s->latest_bars[b] = (s->latest_bars[b] * 3 + target) / 4;
+        }
+
         if (s->debug)
-            utils_log_msg("espectro debug: barra %d peak=%.6f val=%.4f db=%.1f bar=%d",
-                          b, peak, val, db, bar);
+            utils_log_msg("espectro debug: barra %d peak=%.6f val=%.4f db=%.1f target=%d bar=%d",
+                          b, peak, val, db, target, s->latest_bars[b]);
     }
     if (s->debug) {
         char linea[256] = "espectro debug: barras=";
         size_t pos = strlen(linea);
-        for (int b = 0; b < s->num_bars && b < MAX_BARS && pos < sizeof(linea) - 4; b++) {
+        for (int b = 0; b < nb && b < MAX_BARS && pos < sizeof(linea) - 4; b++) {
             pos += snprintf(linea + pos, sizeof(linea) - pos, "%d ", s->latest_bars[b]);
         }
         utils_log_msg("%s", linea);

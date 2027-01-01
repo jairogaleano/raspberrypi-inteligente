@@ -182,7 +182,7 @@ audio:
 espectro:
   num_bars: 12
   ascii_max_range: 62
-  gain: 0.001
+  gain: 4.0
   debug: false
 
 menu:
@@ -217,7 +217,8 @@ sudo journalctl -u raspberrypi-inteligente.service -f
 ```
 
 Si el espectro se ve saturado (todas las barras al máximo), reduce `espectro.gain`
-en `config.yaml` (por defecto `1.5`; prueba con `0.8` o `0.5`).
+en `config.yaml` (por defecto `4.0`; prueba con `2.5` o `1.5`). Si se queda muy
+bajo, súbelo a `6.0` o `8.0`.
 
 Para ver el detalle de cada barra y el estado del FIFO, activa `espectro.debug: true`
 en `config.yaml` y reinicia el servicio:
