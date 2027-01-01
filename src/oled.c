@@ -651,12 +651,93 @@ static void oled_draw_icon(OLEDDisplay *d, const char *tipo, int cx, int cy,
 /* Overlay temporal                                                          */
 /* ------------------------------------------------------------------------- */
 
+/* Dibuja texto multilínea con ajuste de palabras (hasta 4 líneas de FONT_NORMAL)
+ * dentro de un marco redondeado para respuestas del asistente. */
+static void oled_draw_wrapped_lines(OLEDDisplay *d, const char *texto) {
+    const int max_lines = 4;
+    const int x0 = 6;
+    const int max_w = d->width - 12;
+    const int line_y[4] = {6, 19, 32, 45};
+
+    oled_draw_round_rect(d, 2, 2, d->width - 4, d->height - 4, 3);
+
+    const char *p = texto;
+    for (int ln = 0; ln < max_lines && *p; ln++) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+
+        if (ln == max_lines - 1) {
+            char rem[MAX_STR_LEN];
+            size_t r = 0;
+            while (p[r] && r + 1 < sizeof(rem)) {
+                rem[r] = (p[r] == '\n' || p[r] == '\r') ? ' ' : p[r];
+                r++;
+            }
+            rem[r] = '\0';
+            char fit[MAX_STR_LEN];
+            oled_truncate(d, FONT_NORMAL, rem, fit, sizeof(fit), max_w);
+            oled_draw_text(d, FONT_NORMAL, x0, line_y[ln], fit);
+            break;
+        }
+
+        char line[MAX_STR_LEN];
+        size_t len = 0;
+        size_t last_space_len = 0;
+        const char *last_space_p = NULL;
+        const char *cur = p;
+
+        while (*cur && *cur != '\n' && *cur != '\r' && len + 4 < sizeof(line)) {
+            /* Avanzar un codepoint UTF-8 completo */
+            size_t clen = 1;
+            unsigned char c = (unsigned char)*cur;
+            if ((c & 0xE0) == 0xC0 && cur[1]) clen = 2;
+            else if ((c & 0xF0) == 0xE0 && cur[1] && cur[2]) clen = 3;
+            else if ((c & 0xF8) == 0xF0 && cur[1] && cur[2] && cur[3]) clen = 4;
+
+            if (len + clen >= sizeof(line)) break;
+            memcpy(line + len, cur, clen);
+            line[len + clen] = '\0';
+
+            if (oled_text_width(d, FONT_NORMAL, line) > max_w) {
+                line[len] = '\0';
+                break;
+            }
+            len += clen;
+            if (*cur == ' ') {
+                last_space_len = len - 1;
+                last_space_p = cur + 1;
+            }
+            cur += clen;
+        }
+
+        if (*cur == '\n' || *cur == '\r') {
+            line[len] = '\0';
+            p = cur + 1;
+        } else if (*cur && last_space_p) {
+            line[last_space_len] = '\0';
+            p = last_space_p;
+        } else {
+            line[len] = '\0';
+            p = cur;
+        }
+        oled_draw_text(d, FONT_NORMAL, x0, line_y[ln], line);
+    }
+}
+
 void oled_show_override(OLEDDisplay *d, const char *tipo, const char *texto,
                         double duracion, bool persistente) {
     d->override_until = persistente ? 1e18 : (utils_now_sec() + duracion);
     if (d->i2c_fd < 0) return;
 
     oled_clear_fb(d);
+
+    if ((strcmp(tipo, "info") == 0 || strcmp(tipo, "voz") == 0) &&
+        oled_text_width(d, FONT_NORMAL, texto) > d->width - 18) {
+        oled_draw_wrapped_lines(d, texto);
+        oled_flush(d, false);
+        return;
+    }
+
     oled_draw_round_rect(d, 4, 3, d->width - 8, d->height - 6, 3);
     oled_draw_icon(d, tipo, d->width / 2, 21, 16);
 
