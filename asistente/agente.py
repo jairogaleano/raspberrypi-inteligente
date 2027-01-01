@@ -174,6 +174,48 @@ def cancelar_temporizadores() -> str:
     return f"{n} temporizadores cancelados"
 
 
+def mpc_play_youtube(consulta: str) -> str:
+    """Busca o extrae audio de YouTube con yt-dlp y lo reproduce en MPD."""
+    consulta = consulta.strip()
+    if not consulta:
+        return "Error: falta la búsqueda o URL de YouTube."
+    ytdlp = shutil.which("yt-dlp") or (
+        "/usr/local/bin/yt-dlp" if os.path.isfile("/usr/local/bin/yt-dlp") else None
+    )
+    if not ytdlp:
+        return "Error: yt-dlp no está instalado en el sistema."
+
+    target = consulta if consulta.startswith(("http://", "https://")) else f"ytsearch1:{consulta}"
+    try:
+        res = subprocess.run(
+            [
+                ytdlp,
+                "--no-playlist",
+                "-f", "bestaudio[ext=m4a]/bestaudio/best",
+                "--get-title",
+                "--get-url",
+                target,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=25,
+            check=True,
+        )
+        lineas = [l.strip() for l in res.stdout.splitlines() if l.strip()]
+        if len(lineas) < 2:
+            return "No se encontró un stream de audio válido en YouTube."
+        titulo, stream_url = lineas[0], lineas[-1]
+        r = mpc_command("clear_add_url", stream_url)
+        if r.startswith("Error"):
+            return r
+        return f"reproduciendo desde YouTube: {titulo}"
+    except subprocess.TimeoutExpired:
+        return "Error: tiempo de espera agotado consultando YouTube."
+    except subprocess.CalledProcessError as e:
+        err = (e.stderr or "").strip().splitlines()
+        return f"Error yt-dlp: {err[-1] if err else 'falló la extracción'}"
+
+
 # ---------------------------------------------------------------------------
 # Herramientas para Gemini
 # ---------------------------------------------------------------------------
@@ -184,6 +226,7 @@ MAPA_COMPLETO = {
     "programar_temporizador": programar_temporizador,
     "listar_temporizadores": listar_temporizadores,
     "cancelar_temporizadores": cancelar_temporizadores,
+    "mpc_play_youtube": mpc_play_youtube,
 }
 
 HERRAMIENTAS = [
@@ -216,6 +259,17 @@ HERRAMIENTAS = [
         name="mpc_queue",
         description="Lista las primeras canciones en la cola actual de MPD.",
         parameters=types.Schema(type=types.Type.OBJECT, properties={}),
+    ),
+    types.FunctionDeclaration(
+        name="mpc_play_youtube",
+        description="Busca una canción en YouTube o recibe una URL de YouTube, extrae el audio con yt-dlp y la reproduce en MPD.",
+        parameters=types.Schema(
+            type=types.Type.OBJECT,
+            properties={
+                "consulta": types.Schema(type=types.Type.STRING, description="Nombre de la canción/artista o URL de YouTube"),
+            },
+            required=["consulta"],
+        ),
     ),
     types.FunctionDeclaration(
         name="mpc_status",
@@ -270,7 +324,7 @@ HERRAMIENTAS = [
     ),
     types.FunctionDeclaration(
         name="shell_cmd",
-        description="Ejecuta un comando de diagnóstico de solo lectura permitido (uptime, df -h, free -h, uname -a, vcgencmd measure_temp, ip addr, mpc status) y devuelve su salida.",
+        description="Ejecuta un comando de diagnóstico de solo lectura permitido (uptime, df -h, free -h, uname -a, vcgencmd measure_temp, ip addr, mpc status, who) y devuelve su salida.",
         parameters=types.Schema(
             type=types.Type.OBJECT,
             properties={
@@ -321,7 +375,7 @@ def _construir_system_instruction() -> str:
         "Eres un asistente inteligente instalado en una Raspberry Pi 3B. "
         "Puedes controlar realmente el equipo a través del cuerpo C: "
         "reproducir música/radio con MPD, buscar y reproducir canciones de la "
-        "biblioteca musical local, gestionar servicios systemd, leer la "
+        "biblioteca musical local o de YouTube, gestionar servicios systemd, leer la "
         "temperatura de la CPU, leer pines GPIO, programar temporizadores "
         "y mostrar mensajes en la OLED. "
         "Responde siempre en español, de forma clara y breve, en texto plano "

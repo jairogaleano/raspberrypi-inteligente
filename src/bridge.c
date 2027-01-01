@@ -311,6 +311,7 @@ static void bridge_exec_cmd(struct BridgeController *b, const char *cmd,
             char *argv_vc[] = {"vcgencmd", "measure_temp", NULL};
             char *argv_ip[] = {"ip", "-brief", "addr", NULL};
             char *argv_mpc[] = {"mpc", "status", NULL};
+            char *argv_who[] = {"who", NULL};
             char **chosen = NULL;
             if (strcmp(arg1, "uptime") == 0) chosen = argv_uptime;
             else if (strcmp(arg1, "df -h") == 0) chosen = argv_df;
@@ -320,12 +321,13 @@ static void bridge_exec_cmd(struct BridgeController *b, const char *cmd,
             else if (strcmp(arg1, "ip addr") == 0 ||
                      strcmp(arg1, "ip -brief addr") == 0) chosen = argv_ip;
             else if (strcmp(arg1, "mpc status") == 0) chosen = argv_mpc;
+            else if (strcmp(arg1, "who") == 0) chosen = argv_who;
 
             if (!chosen) {
                 snprintf(resultado, res_sz,
                          "comando no permitido (permitidos: uptime, df -h, "
                          "free -h, uname -a, vcgencmd measure_temp, ip addr, "
-                         "mpc status)");
+                         "mpc status, who)");
             } else {
                 char out[1024] = "";
                 if (!run_exec_capture(chosen, out, sizeof(out))) {
