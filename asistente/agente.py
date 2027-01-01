@@ -11,9 +11,12 @@ Requiere GEMINI_API_KEY en el entorno o en .env
 import os
 import sys
 import json
+import subprocess
+import tempfile
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
+from gtts import gTTS
 
 # Importar herramientas del bridge
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -119,7 +122,7 @@ SYSTEM_INSTRUCTION = (
 
 
 def decir(texto: str) -> None:
-    """Reproduce texto por voz usando el cuerpo C (oled_show para texto, TTS pendiente)."""
+    """Reproduce texto por voz (gTTS + mpg123) y lo muestra en la OLED."""
     if not texto or not texto.strip():
         return
     try:
@@ -127,7 +130,26 @@ def decir(texto: str) -> None:
         from tools_bridge import oled_show
         oled_show("info", texto[:60], 3.0)
     except Exception as e:
-        print(f"[Error TTS/OLED: {e}]")
+        print(f"[Error OLED: {e}]")
+
+    try:
+        # Generar MP3 temporal con gTTS (español) y reproducirlo con mpg123
+        tts = gTTS(texto, lang="es")
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
+            tmp_path = tmp.name
+        tts.save(tmp_path)
+        subprocess.run(
+            ["mpg123", "-q", tmp_path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+    except Exception as e:
+        print(f"[Error TTS: {e}]")
 
 
 def main(modo: str = "interactivo"):
