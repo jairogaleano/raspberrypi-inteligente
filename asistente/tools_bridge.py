@@ -46,14 +46,28 @@ def _send_cmd(cmd: dict) -> dict:
 
 def mpc_command(action: str, valor: str = "") -> str:
     """Controla MPD a través del cuerpo C."""
-    cmd = {"cmd": f"mpc_{action}"}
+    # Mapa de acciones Gemini -> comandos del cuerpo C (bridge.c)
+    action_map = {
+        "play": "mpc_play",
+        "pause": "mpc_pause",
+        "stop": "mpc_stop",
+        "next": "mpc_next",
+        "prev": "mpc_prev",
+        "volume": "mpc_setvol",
+        "status": "mpc_status",
+        "clear_add_url": "mpc_clear_add_url",
+        "findadd_artist": "mpc_findadd_artist",
+        "add_random_library": "mpc_add_random_library",
+    }
+    cmd_name = action_map.get(action)
+    if not cmd_name:
+        return f"Error: acción MPD desconocida '{action}'"
+    cmd = {"cmd": cmd_name}
     if action == "volume" and valor:
         cmd["arg1"] = valor
     elif action == "clear_add_url" and valor:
-        cmd["cmd"] = "mpc_clear_add_url"
         cmd["arg1"] = valor
     elif action == "findadd_artist" and valor:
-        cmd["cmd"] = "mpc_findadd_artist"
         cmd["arg1"] = valor
     resp = _send_cmd(cmd)
     if not resp.get("ok"):

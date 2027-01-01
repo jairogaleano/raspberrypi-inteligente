@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -145,7 +146,25 @@ static void bridge_exec_cmd(struct BridgeController *b, const char *cmd,
         double temp = sys_cpu_temp();
         snprintf(resultado, res_sz, "%.1f C", temp);
     } else if (strcmp(cmd, "gpio_read") == 0) {
-        snprintf(resultado, res_sz, "no implementado en bridge");
+        if (arg1) {
+            int pin = atoi(arg1);
+            char path[64];
+            snprintf(path, sizeof(path), "/sys/class/gpio/gpio%d/value", pin);
+            FILE *f = fopen(path, "r");
+            if (!f) {
+                snprintf(resultado, res_sz, "pin %d no exportado en sysfs", pin);
+            } else {
+                int v = -1;
+                if (fscanf(f, "%d", &v) == 1) {
+                    snprintf(resultado, res_sz, "%d", v);
+                } else {
+                    snprintf(resultado, res_sz, "no se pudo leer pin %d", pin);
+                }
+                fclose(f);
+            }
+        } else {
+            snprintf(resultado, res_sz, "falta pin");
+        }
     } else if (strcmp(cmd, "oled_show") == 0) {
         if (arg1) {
             double dur = arg2 ? atof(arg2) : 3.0;
@@ -155,7 +174,41 @@ static void bridge_exec_cmd(struct BridgeController *b, const char *cmd,
             snprintf(resultado, res_sz, "falta texto");
         }
     } else if (strcmp(cmd, "systemctl") == 0) {
-        snprintf(resultado, res_sz, "no implementado en bridge");
+        if (arg1 && arg2) {
+            char cmdline[256];
+            snprintf(cmdline, sizeof(cmdline), "systemctl %s %s 2>&1", arg2, arg1);
+            FILE *f = popen(cmdline, "r");
+            if (!f) {
+                snprintf(resultado, res_sz, "no se pudo ejecutar systemctl");
+            } else {
+                char out[512] = "";
+                char tmp[128];
+                while (fgets(tmp, sizeof(tmp), f)) {
+                    strncat(out, tmp, sizeof(out) - strlen(out) - 1);
+                }
+                pclose(f);
+                snprintf(resultado, res_sz, "%s", out[0] ? out : "ok");
+            }
+        } else {
+            snprintf(resultado, res_sz, "falta servicio o acción");
+        }
+    } else if (strcmp(cmd, "shell") == 0) {
+        if (arg1) {
+            FILE *f = popen(arg1, "r");
+            if (!f) {
+                snprintf(resultado, res_sz, "no se pudo ejecutar comando");
+            } else {
+                char out[1024] = "";
+                char tmp[256];
+                while (fgets(tmp, sizeof(tmp), f)) {
+                    strncat(out, tmp, sizeof(out) - strlen(out) - 1);
+                }
+                pclose(f);
+                snprintf(resultado, res_sz, "%s", out[0] ? out : "ok");
+            }
+        } else {
+            snprintf(resultado, res_sz, "falta comando");
+        }
     } else if (strcmp(cmd, "quit") == 0) {
         snprintf(resultado, res_sz, "adios");
     } else {

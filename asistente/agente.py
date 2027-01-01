@@ -80,6 +80,29 @@ HERRAMIENTAS = [
             required=["texto"],
         ),
     ),
+    types.FunctionDeclaration(
+        name="systemctl_action",
+        description="Gestiona un servicio systemd (start, stop, restart, status, enable, disable).",
+        parameters=types.Schema(
+            type=types.Type.OBJECT,
+            properties={
+                "service": types.Schema(type=types.Type.STRING, description="Nombre del servicio systemd"),
+                "action": types.Schema(type=types.Type.STRING, description="Acción: start, stop, restart, status, enable, disable"),
+            },
+            required=["service", "action"],
+        ),
+    ),
+    types.FunctionDeclaration(
+        name="shell_cmd",
+        description="Ejecuta un comando de shell de solo lectura y devuelve su salida.",
+        parameters=types.Schema(
+            type=types.Type.OBJECT,
+            properties={
+                "cmd": types.Schema(type=types.Type.STRING, description="Comando de shell a ejecutar"),
+            },
+            required=["cmd"],
+        ),
+    ),
 ]
 
 SYSTEM_INSTRUCTION = (

@@ -124,10 +124,8 @@ Los clips de audio TTS no se incluyen en el repositorio. Ejecuta tras la
 instalación:
 
 ```bash
-python3 asistente/gen_sounds.py   # crea sonidos/ con 36 MP3
+python3 gen_sounds.py   # crea sonidos/ con 36 MP3
 ```
-
-*(Nota: `gen_sounds.py` está en la raíz del proyecto, no en asistente/.)*
 
 ### Configurar el asistente Python (IA)
 

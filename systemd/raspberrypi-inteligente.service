@@ -16,8 +16,6 @@ StandardError=journal
 
 # El bridge crea un socket UNIX en /tmp/raspberrypi-inteligente.sock
 # que el asistente Python usa para enviar comandos JSON.
-RuntimeDirectory=raspberrypi-inteligente
-RuntimeDirectoryMode=0755
 
 [Install]
 WantedBy=multi-user.target
