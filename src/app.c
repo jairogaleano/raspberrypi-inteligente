@@ -113,6 +113,7 @@ void app_on_gpio(GPIOEvent evt, void *ctx) {
     double now = utils_now_sec();
     pthread_mutex_lock(&app->oled_lock);
     app->last_activity = now;
+    app->gpio_event_seq++;
     utils_log_msg("GPIO evento: %d (estado=%d)", (int)evt, (int)app->state);
 
     switch (evt) {

@@ -42,6 +42,7 @@ typedef struct {
     bool music_playing;
     double pause_since;
     double last_activity;
+    unsigned long gpio_event_seq;
 } MultimediaApp;
 
 /* Inicializa la aplicación (incluye el bridge). */

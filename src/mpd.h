@@ -79,6 +79,12 @@ void mpd_clear_add_url(MPDController *m, const char *url);
 /* Busca y añade canciones de un artista. */
 void mpd_findadd_artist(MPDController *m, const char *artist);
 
+/* Busca canciones por título/artista/álbum (insensible a mayúsculas) y reproduce. */
+void mpd_search_play(MPDController *m, const char *query);
+
+/* Lista las primeras canciones de la cola actual de MPD. */
+void mpd_queue_list(MPDController *m, char *out, size_t out_sz);
+
 /* Añade toda la biblioteca aleatoriamente. */
 void mpd_add_random_library(MPDController *m);
 

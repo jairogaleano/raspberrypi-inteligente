@@ -214,6 +214,20 @@ static void bridge_exec_cmd(struct BridgeController *b, const char *cmd,
         } else {
             snprintf(resultado, res_sz, "falta artista");
         }
+    } else if (strcmp(cmd, "mpc_search_play") == 0) {
+        if (arg1 && arg1[0]) {
+            mpd_search_play(&app->mpd, arg1);
+            snprintf(resultado, res_sz, "buscando y reproduciendo: %s", arg1);
+        } else {
+            snprintf(resultado, res_sz, "falta consulta de búsqueda");
+        }
+    } else if (strcmp(cmd, "mpc_queue") == 0) {
+        mpd_queue_list(&app->mpd, resultado, res_sz);
+    } else if (strcmp(cmd, "gpio_event_seq") == 0) {
+        pthread_mutex_lock(&app->oled_lock);
+        unsigned long seq = app->gpio_event_seq;
+        pthread_mutex_unlock(&app->oled_lock);
+        snprintf(resultado, res_sz, "%lu", seq);
     } else if (strcmp(cmd, "mpc_add_random_library") == 0) {
         mpd_add_random_library(&app->mpd);
         snprintf(resultado, res_sz, "biblioteca aleatoria");

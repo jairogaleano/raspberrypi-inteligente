@@ -99,6 +99,33 @@ def mpc_resume_if_paused() -> str:
     return resp.get("resultado", "ok")
 
 
+def mpc_search_play(query: str) -> str:
+    """Busca canciones por título/artista/álbum y reproduce."""
+    resp = _send_cmd({"cmd": "mpc_search_play", "arg1": query})
+    if not resp.get("ok"):
+        return f"Error bridge search_play: {resp.get('error', 'desconocido')}"
+    return resp.get("resultado", "ok")
+
+
+def mpc_queue() -> str:
+    """Lista las primeras canciones de la cola actual de MPD."""
+    resp = _send_cmd({"cmd": "mpc_queue"})
+    if not resp.get("ok"):
+        return f"Error bridge queue: {resp.get('error', 'desconocido')}"
+    return resp.get("resultado", "cola vacía")
+
+
+def gpio_event_seq() -> int:
+    """Devuelve el contador incremental de pulsaciones GPIO (para barge-in)."""
+    resp = _send_cmd({"cmd": "gpio_event_seq"})
+    if not resp.get("ok"):
+        return -1
+    try:
+        return int(resp.get("resultado", "-1"))
+    except ValueError:
+        return -1
+
+
 def temp_cpu() -> str:
     """Lee la temperatura de la CPU."""
     resp = _send_cmd({"cmd": "temp_cpu"})
@@ -166,6 +193,8 @@ MAPA_HERRAMIENTAS = {
     "mpc_status": mpc_status,
     "mpc_add_random_library": mpc_add_random_library,
     "mpc_resume_if_paused": mpc_resume_if_paused,
+    "mpc_search_play": mpc_search_play,
+    "mpc_queue": mpc_queue,
     "temp_cpu": temp_cpu,
     "gpio_read": gpio_read,
     "oled_show": oled_show,

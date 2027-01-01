@@ -315,6 +315,74 @@ void mpd_findadd_artist(MPDController *m, const char *artist) {
     mpd_invalidate(m);
 }
 
+void mpd_search_play(MPDController *m, const char *query) {
+    char q[160], cmd[192];
+    mpd_quote(query, q, sizeof(q));
+    snprintf(cmd, sizeof(cmd), "searchadd any %s", q);
+    const char *cmds[3] = {"clear", cmd, "play"};
+    mpd_send_cmds(m, cmds, 3, NULL);
+    mpd_invalidate(m);
+}
+
+void mpd_queue_list(MPDController *m, char *out, size_t out_sz) {
+    if (!out_sz) return;
+    out[0] = '\0';
+    int fd = mpd_connect_sock(m->host, m->port);
+    if (fd < 0) {
+        snprintf(out, out_sz, "sin conexión con MPD");
+        return;
+    }
+    FILE *fp = fdopen(fd, "r+");
+    if (!fp) {
+        close(fd);
+        snprintf(out, out_sz, "error abriendo socket MPD");
+        return;
+    }
+    char line[1024];
+    if (fgets(line, sizeof(line), fp) && strncmp(line, "OK", 2) == 0) {
+        fprintf(fp, "playlistinfo 0:7\n");
+        fflush(fp);
+        char cur_title[128] = "";
+        char cur_file[128] = "";
+        int count = 0;
+        size_t pos = 0;
+        while (fgets(line, sizeof(line), fp)) {
+            size_t l = strlen(line);
+            while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r'))
+                line[--l] = '\0';
+            if (strcmp(line, "OK") == 0 || strncmp(line, "ACK", 3) == 0) {
+                if (cur_title[0] || cur_file[0]) {
+                    const char *label = cur_title[0] ? cur_title : cur_file;
+                    pos += (size_t)snprintf(out + pos,
+                                            (pos < out_sz) ? (out_sz - pos) : 0,
+                                            "%s%d. %s", count ? " | " : "",
+                                            count + 1, label);
+                    count++;
+                }
+                break;
+            }
+            if (strncmp(line, "file: ", 6) == 0) {
+                if (cur_title[0] || cur_file[0]) {
+                    const char *label = cur_title[0] ? cur_title : cur_file;
+                    pos += (size_t)snprintf(out + pos,
+                                            (pos < out_sz) ? (out_sz - pos) : 0,
+                                            "%s%d. %s", count ? " | " : "",
+                                            count + 1, label);
+                    count++;
+                    cur_title[0] = '\0';
+                }
+                snprintf(cur_file, sizeof(cur_file), "%.127s", line + 6);
+            } else if (strncmp(line, "Title: ", 7) == 0) {
+                snprintf(cur_title, sizeof(cur_title), "%.127s", line + 7);
+            }
+        }
+        fprintf(fp, "close\n");
+        fflush(fp);
+    }
+    fclose(fp);
+    if (!out[0]) snprintf(out, out_sz, "cola vacía");
+}
+
 void mpd_add_random_library(MPDController *m) {
     char q[160], cmd[192];
     mpd_quote(m->library_path, q, sizeof(q));

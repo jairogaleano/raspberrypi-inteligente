@@ -1,0 +1,18 @@
+[Unit]
+Description=Asistente IA Gemini + Voz + OLED (raspberrypi-inteligente)
+After=network-online.target sound.target raspberrypi-inteligente.service
+Wants=network-online.target raspberrypi-inteligente.service
+
+[Service]
+Type=simple
+User=plex
+Group=plex
+WorkingDirectory=/home/plex/Documentos/raspberrypi-inteligente/asistente
+ExecStart=/home/plex/Documentos/raspberrypi-inteligente/asistente/venv/bin/python -u /home/plex/Documentos/raspberrypi-inteligente/asistente/agente.py --daemon
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
