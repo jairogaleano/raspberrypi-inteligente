@@ -9,6 +9,7 @@ Funciona en dos modos:
 Requiere GEMINI_API_KEY en el entorno o en .env
 """
 import os
+import re
 import sys
 import json
 import subprocess
@@ -119,18 +120,29 @@ SYSTEM_INSTRUCTION = (
     "reproducir música/radio con MPD, buscar y reproducir canciones de la "
     "biblioteca musical local, gestionar servicios systemd, leer la "
     "temperatura de la CPU, leer pines GPIO, y mostrar mensajes en la OLED. "
-    "Responde siempre en español, de forma clara y breve. "
+    "Responde siempre en español, de forma clara y breve, en texto plano "
+    "sin formato Markdown (no uses asteriscos, negritas, cursivas, "
+    "comillas invertidas ni viñetas), ya que tus respuestas se leen en voz alta "
+    "y se muestran en una pantalla OLED pequeña. "
     "Cuando el usuario pida algo que implique una acción en la Pi, usa la "
     "herramienta adecuada y reporta el resultado. No inventes acciones que "
     "no hayas ejecutado."
 )
 
 
+def _limpiar_markdown(texto: str) -> str:
+    """Elimina símbolos de Markdown para evitar que gTTS los lea en voz alta."""
+    texto = re.sub(r"[`*_~]+", "", texto)
+    texto = re.sub(r"^\s{0,3}#{1,6}\s+", "", texto, flags=re.MULTILINE)
+    return re.sub(r"\s+", " ", texto).strip()
+
+
 def decir(texto: str) -> None:
     """Reproduce texto por voz (gTTS + mpg123) y lo muestra en la OLED.
     Pausa MPD antes de hablar y lo reanuda después si estaba reproduciendo.
     La OLED se muestra sincronizada exactamente con el tiempo de voz."""
-    if not texto or not texto.strip():
+    texto = _limpiar_markdown(texto)
+    if not texto:
         return
 
     # 1. Consultar estado de MPD y pausar si está reproduciendo
