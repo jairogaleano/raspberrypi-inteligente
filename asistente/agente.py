@@ -122,9 +122,19 @@ SYSTEM_INSTRUCTION = (
 
 
 def decir(texto: str) -> None:
-    """Reproduce texto por voz (gTTS + mpg123) y lo muestra en la OLED."""
+    """Reproduce texto por voz (gTTS + mpg123) y lo muestra en la OLED.
+    Pausa MPD antes de hablar para que la voz se escuche clara."""
     if not texto or not texto.strip():
         return
+
+    try:
+        # Pausar MPD si está reproduciendo, para que la voz se escuche clara
+        from tools_bridge import mpc_command
+        resp = mpc_command("pause", "")
+        print(f"[MPD pausa antes de hablar: {resp}]")
+    except Exception as e:
+        print(f"[Error pausando MPD: {e}]")
+
     try:
         # Mostrar en OLED como retroalimentación visual
         from tools_bridge import oled_show
