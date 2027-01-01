@@ -84,6 +84,11 @@ HERRAMIENTAS = [
         ),
     ),
     types.FunctionDeclaration(
+        name="oled_clear",
+        description="Limpia el mensaje actual de la OLED y vuelve al ciclo normal de páginas.",
+        parameters=types.Schema(type=types.Type.OBJECT, properties={}),
+    ),
+    types.FunctionDeclaration(
         name="systemctl_action",
         description="Gestiona un servicio systemd (start, stop, restart, status, enable, disable).",
         parameters=types.Schema(
@@ -123,7 +128,8 @@ SYSTEM_INSTRUCTION = (
 
 def decir(texto: str) -> None:
     """Reproduce texto por voz (gTTS + mpg123) y lo muestra en la OLED.
-    Pausa MPD antes de hablar y lo reanuda después si estaba reproduciendo."""
+    Pausa MPD antes de hablar y lo reanuda después si estaba reproduciendo.
+    La OLED se muestra sincronizada exactamente con el tiempo de voz."""
     if not texto or not texto.strip():
         return
 
@@ -139,14 +145,14 @@ def decir(texto: str) -> None:
     except Exception as e:
         print(f"[Error gestionando MPD: {e}]")
 
-    # 2. Mostrar en OLED con duración suficiente para que se lea mientras habla
+    # 2. Mostrar en OLED (duración larga como seguridad; se limpia justo después del MP3)
     try:
-        from tools_bridge import oled_show
-        oled_show("info", texto, 15.0)
+        from tools_bridge import oled_show, oled_clear
+        oled_show("info", texto, 60.0)
     except Exception as e:
         print(f"[Error OLED: {e}]")
 
-    # 3. Generar MP3 temporal con gTTS (español) y reproducirlo con mpg123
+    # 3. Generar MP3 temporal con gTTS (español) y reproducirlo con mpg123 (bloqueante)
     try:
         tts = gTTS(texto, lang="es")
         with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
@@ -165,7 +171,15 @@ def decir(texto: str) -> None:
     except Exception as e:
         print(f"[Error TTS: {e}]")
 
-    # 4. Reanudar MPD si estaba reproduciendo antes de hablar
+    # 4. Limpiar override de OLED inmediatamente después de terminar la voz
+    try:
+        from tools_bridge import oled_clear
+        oled_clear()
+        print("[OLED override limpiado, vuelve al ciclo normal]")
+    except Exception as e:
+        print(f"[Error limpiando OLED: {e}]")
+
+    # 5. Reanudar MPD si estaba reproduciendo antes de hablar
     if estaba_reproduciendo:
         try:
             from tools_bridge import mpc_command

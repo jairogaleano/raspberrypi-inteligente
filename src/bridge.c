@@ -173,6 +173,9 @@ static void bridge_exec_cmd(struct BridgeController *b, const char *cmd,
         } else {
             snprintf(resultado, res_sz, "falta texto");
         }
+    } else if (strcmp(cmd, "oled_clear") == 0) {
+        app->oled.override_until = 0.0;
+        snprintf(resultado, res_sz, "override limpiado");
     } else if (strcmp(cmd, "systemctl") == 0) {
         if (arg1 && arg2) {
             char cmdline[256];

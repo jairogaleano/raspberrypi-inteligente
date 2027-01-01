@@ -127,6 +127,16 @@ def oled_show(tipo: str, texto: str, duracion: float = 3.0) -> str:
     return resp.get("resultado", "ok")
 
 
+def oled_clear() -> str:
+    """Limpia el override de la OLED para volver al ciclo normal de páginas."""
+    resp = _send_cmd({
+        "cmd": "oled_clear",
+    })
+    if not resp.get("ok"):
+        return f"Error bridge OLED clear: {resp.get('error', 'desconocido')}"
+    return resp.get("resultado", "ok")
+
+
 def systemctl_action(service: str, action: str) -> str:
     """Gestiona servicios systemd (vía bridge, si está implementado)."""
     resp = _send_cmd({
@@ -159,6 +169,7 @@ MAPA_HERRAMIENTAS = {
     "temp_cpu": temp_cpu,
     "gpio_read": gpio_read,
     "oled_show": oled_show,
+    "oled_clear": oled_clear,
     "systemctl_action": systemctl_action,
     "shell_cmd": shell_cmd,
 }
