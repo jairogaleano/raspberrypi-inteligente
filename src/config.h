@@ -2,6 +2,7 @@
 #define CONFIG_H
 
 #include <stddef.h>
+#include <stdbool.h>
 
 #define MAX_STR_LEN 256
 #define MAX_PATH_LEN 512
@@ -46,6 +47,8 @@ typedef struct {
     char espectro_fifo[MAX_PATH_LEN];
     int espectro_num_bars;
     int espectro_ascii_max;
+    double espectro_gain;
+    bool espectro_debug;
 
     char menu_options[MAX_MENU_OPTS][64];
     int menu_count;

@@ -11,6 +11,8 @@
 typedef struct {
     int num_bars;
     int ascii_max;
+    double gain;
+    bool debug;
     int latest_bars[MAX_BARS];
     int fifo_fd;
     bool fifo_open;

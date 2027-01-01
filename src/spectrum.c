@@ -81,6 +81,8 @@ void spectrum_init(SpectrumAnalyzer *s, const AppConfig *cfg) {
     memset(s, 0, sizeof(*s));
     s->num_bars = cfg->espectro_num_bars;
     s->ascii_max = cfg->espectro_ascii_max;
+    s->gain = cfg->espectro_gain;
+    s->debug = cfg->espectro_debug;
     s->fifo_fd = -1;
     s->fifo_open = false;
     s->available = true;
@@ -95,8 +97,8 @@ void spectrum_init(SpectrumAnalyzer *s, const AppConfig *cfg) {
         s->available = false;
     }
     utils_log_msg("Visualizador de espectro nativo (C) inicializado: %d barras, "
-                  "rango %d",
-                  s->num_bars, s->ascii_max);
+                  "rango %d, ganancia %.2f, debug %d",
+                  s->num_bars, s->ascii_max, s->gain, s->debug ? 1 : 0);
 }
 
 void spectrum_update(SpectrumAnalyzer *s) {
@@ -145,6 +147,9 @@ void spectrum_update(SpectrumAnalyzer *s) {
     int samples_read = total / (2 * sizeof(int16_t));
     if (samples_read < FFT_SIZE) {
         /* No hay suficientes datos: ceros */
+        if (s->debug)
+            utils_log_msg("espectro debug: samples_read=%d < FFT_SIZE=%d, barras a cero",
+                          samples_read, FFT_SIZE);
         memset(s->latest_bars, 0, sizeof(s->latest_bars));
         return;
     }
@@ -190,7 +195,7 @@ void spectrum_update(SpectrumAnalyzer *s) {
         }
 
         /* Convertir a escala ASCII 0..ascii_max con respuesta logarítmica */
-        double val = peak * 4.0; /* factor de ganancia */
+        double val = peak * s->gain; /* factor de ganancia configurable */
         if (val < 0.001) val = 0.001;
         double db = 20.0 * log10(val);
         if (db <= -60.0) db = -60.0;
@@ -199,6 +204,17 @@ void spectrum_update(SpectrumAnalyzer *s) {
         if (bar < 0) bar = 0;
         if (bar > s->ascii_max) bar = s->ascii_max;
         s->latest_bars[b] = bar;
+        if (s->debug)
+            utils_log_msg("espectro debug: barra %d peak=%.6f val=%.4f db=%.1f bar=%d",
+                          b, peak, val, db, bar);
+    }
+    if (s->debug) {
+        char linea[256] = "espectro debug: barras=";
+        size_t pos = strlen(linea);
+        for (int b = 0; b < s->num_bars && b < MAX_BARS && pos < sizeof(linea) - 4; b++) {
+            pos += snprintf(linea + pos, sizeof(linea) - pos, "%d ", s->latest_bars[b]);
+        }
+        utils_log_msg("%s", linea);
     }
 }
 

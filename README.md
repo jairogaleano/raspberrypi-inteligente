@@ -182,6 +182,8 @@ audio:
 espectro:
   num_bars: 12
   ascii_max_range: 62
+  gain: 1.5
+  debug: false
 
 menu:
   options:
@@ -204,6 +206,30 @@ systemctl --failed
 
 Consumo típico del cuerpo C: **~4,3 MB RSS**, ~1,1–1,3 % de un núcleo en reposo,
 ~2–3 % con música (espectro FFT).
+
+### Logs y depuración
+
+Todos los mensajes de `utils_log_msg` se escriben a stdout y son capturados por
+systemd. Verlos en tiempo real:
+
+```bash
+sudo journalctl -u raspberrypi-inteligente.service -f
+```
+
+Si el espectro se ve saturado (todas las barras al máximo), reduce `espectro.gain`
+en `config.yaml` (por defecto `1.5`; prueba con `0.8` o `0.5`).
+
+Para ver el detalle de cada barra y el estado del FIFO, activa `espectro.debug: true`
+en `config.yaml` y reinicia el servicio:
+
+```bash
+sudo systemctl restart raspberrypi-inteligente.service
+sudo journalctl -u raspberrypi-inteligente.service -f | grep espectro
+```
+
+**Importante:** para que el espectro reciba datos, MPD debe tener un
+`audio_output` de tipo `fifo` apuntando a `/tmp/mpd.fifo` en su `mpd.conf`.
+Sin eso, `spectrum_update` no leerá nada y las barras se quedarán a cero.
 
 ---
 

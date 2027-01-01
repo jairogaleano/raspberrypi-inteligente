@@ -56,6 +56,8 @@ void config_init_defaults(AppConfig *cfg, const char *base_dir) {
     snprintf(cfg->espectro_fifo, sizeof(cfg->espectro_fifo), "/tmp/mpd.fifo");
     cfg->espectro_num_bars = 12;
     cfg->espectro_ascii_max = 62;
+    cfg->espectro_gain = 1.5;
+    cfg->espectro_debug = false;
 
     const char *def_opts[] = {"Radio HCJB", "Favoritos", "Aleatorio todo",
                               "Volumen", "Detener"};
@@ -238,6 +240,12 @@ void config_load_yaml(AppConfig *cfg, const char *path) {
                 cfg->espectro_num_bars = atoi(val);
             else if (strcmp(key, "ascii_max_range") == 0)
                 cfg->espectro_ascii_max = atoi(val);
+            else if (strcmp(key, "gain") == 0)
+                cfg->espectro_gain = atof(val);
+            else if (strcmp(key, "debug") == 0)
+                cfg->espectro_debug = (strcmp(val, "true") == 0 ||
+                                       strcmp(val, "1") == 0 ||
+                                       strcmp(val, "yes") == 0);
         }
     }
     fclose(f);
