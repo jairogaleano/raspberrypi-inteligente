@@ -123,27 +123,31 @@ SYSTEM_INSTRUCTION = (
 
 def decir(texto: str) -> None:
     """Reproduce texto por voz (gTTS + mpg123) y lo muestra en la OLED.
-    Pausa MPD antes de hablar para que la voz se escuche clara."""
+    Pausa MPD antes de hablar y lo reanuda después si estaba reproduciendo."""
     if not texto or not texto.strip():
         return
 
+    # 1. Consultar estado de MPD y pausar si está reproduciendo
+    estaba_reproduciendo = False
     try:
-        # Pausar MPD si está reproduciendo, para que la voz se escuche clara
-        from tools_bridge import mpc_command
-        resp = mpc_command("pause", "")
-        print(f"[MPD pausa antes de hablar: {resp}]")
+        from tools_bridge import mpc_status, mpc_command
+        estado = mpc_status()
+        if "estado=play" in estado:
+            estaba_reproduciendo = True
+            mpc_command("pause", "")
+            print("[MPD pausado para hablar]")
     except Exception as e:
-        print(f"[Error pausando MPD: {e}]")
+        print(f"[Error gestionando MPD: {e}]")
 
+    # 2. Mostrar en OLED con duración suficiente para que se lea mientras habla
     try:
-        # Mostrar en OLED como retroalimentación visual
         from tools_bridge import oled_show
-        oled_show("info", texto[:60], 3.0)
+        oled_show("info", texto[:60], 10.0)
     except Exception as e:
         print(f"[Error OLED: {e}]")
 
+    # 3. Generar MP3 temporal con gTTS (español) y reproducirlo con mpg123
     try:
-        # Generar MP3 temporal con gTTS (español) y reproducirlo con mpg123
         tts = gTTS(texto, lang="es")
         with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
             tmp_path = tmp.name
@@ -160,6 +164,15 @@ def decir(texto: str) -> None:
             pass
     except Exception as e:
         print(f"[Error TTS: {e}]")
+
+    # 4. Reanudar MPD si estaba reproduciendo antes de hablar
+    if estaba_reproduciendo:
+        try:
+            from tools_bridge import mpc_command
+            mpc_command("play", "")
+            print("[MPD reanudado después de hablar]")
+        except Exception as e:
+            print(f"[Error reanudando MPD: {e}]")
 
 
 def main(modo: str = "interactivo"):
