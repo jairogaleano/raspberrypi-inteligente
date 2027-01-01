@@ -179,8 +179,14 @@ def mpc_play_youtube(consulta: str) -> str:
     consulta = consulta.strip()
     if not consulta:
         return "Error: falta la búsqueda o URL de YouTube."
-    ytdlp = shutil.which("yt-dlp") or (
-        "/usr/local/bin/yt-dlp" if os.path.isfile("/usr/local/bin/yt-dlp") else None
+    venv_ytdlp = os.path.join(os.path.dirname(sys.executable), "yt-dlp")
+    ytdlp = (
+        venv_ytdlp
+        if os.path.isfile(venv_ytdlp)
+        else (
+            shutil.which("yt-dlp")
+            or ("/usr/local/bin/yt-dlp" if os.path.isfile("/usr/local/bin/yt-dlp") else None)
+        )
     )
     if not ytdlp:
         return "Error: yt-dlp no está instalado en el sistema."
